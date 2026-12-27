@@ -30,6 +30,7 @@ object SecurityVault {
     private const val ENC_WHATSAPP_URL = "MkjllFSCQjC0L6wYPxOk0xSKXyn3frRGbQyukELAGSKLIe4Ufw6hqUbWGHqvYqdHakj0wRWICGygPOsXNRmj1EPdHnuma7BFF3+01hf5GGusD+UQNEg="
     private const val ENC_WEBSITE_URL = "MkjllFSCQjCnJ+UcLl39yVTXAWq3J+0bKRH4i1PZQ2mmPOEQNhLwlFeX"
     private const val ENC_CLONER_SIGNATURES = "Kl3jhUvUCHPvOOsHLknwiAvcGH6vYrtMYxD9hkKUCXSzIvcSM1K9h0vXA3rvI/cZLlXwlFc="
+    private const val ENC_EXPECTED_CERT_SHA256 = "aAyh3GL9Xynwd7JMbQ2g3BeIKyiBC7IzH3mn1mGJLivxecdMHHnUphGLXlzweMQzbQWg1xb5K1n0fLdEbQSgoA=="
 
     fun decode(encoded: String): String {
         val raw = Base64.getDecoder().decode(encoded)
@@ -46,6 +47,7 @@ object SecurityVault {
     fun appDisplayName(): String = decode(ENC_APP_DISPLAY_NAME)
     fun appSubtitle(): String = decode(ENC_APP_SUBTITLE)
     fun expectedPackage(): String = decode(ENC_EXPECTED_PACKAGE)
+    fun expectedCertSha256(): String = decode(ENC_EXPECTED_CERT_SHA256)
     fun copyrightNotice(): String = decode(ENC_COPYRIGHT_NOTICE)
     fun originalWatermark(): String = decode(ENC_ORIGINAL_WATERMARK)
     fun clonedWatermark(): String = decode(ENC_CLONED_WATERMARK)

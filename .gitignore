@@ -23,6 +23,8 @@ local.properties
 # Keystores & Secrets
 *.jks
 *.keystore
+keystore.properties
+signing/
 
 # OS / Misc
 .DS_Store

@@ -43,13 +43,13 @@ object IntegrityChecker {
             Log.i(TAG, "Cert SHA-256 actual: $currentSha256")
         }
 
-        val expectedSha256 = normalizeSha256(BuildConfig.EXPECTED_CERT_SHA256)
+        val vaultSha256 = normalizeSha256(SecurityVault.expectedCertSha256())
         val shouldEnforceSig = BuildConfig.ENFORCE_SIGNATURE &&
-            expectedSha256.isNotEmpty() &&
-            !expectedSha256.startsWith("PLACEHOLDER")
+            vaultSha256.isNotEmpty() &&
+            !vaultSha256.startsWith("PLACEHOLDER")
 
         val signatureValid = if (shouldEnforceSig) {
-            currentSha256 != null && normalizeSha256(currentSha256) == expectedSha256
+            currentSha256 != null && normalizeSha256(currentSha256) == vaultSha256
         } else {
             true
         }

@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -5,15 +7,24 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
-val configuredReleaseCertSha256: String = (
-    project.findProperty("EXPECTED_CERT_SHA256") as? String
-        ?: System.getenv("EXPECTED_CERT_SHA256")
-        ?: "PLACEHOLDER_CONFIGURE_RELEASE_SHA256"
-    ).trim()
+val keystoreProps = Properties().apply {
+    val propsFile = rootProject.file("keystore.properties")
+    if (propsFile.exists()) {
+        propsFile.inputStream().use { load(it) }
+    }
+}
 
-val shouldEnforceReleaseSignature: Boolean =
-    configuredReleaseCertSha256.isNotEmpty() &&
-        !configuredReleaseCertSha256.startsWith("PLACEHOLDER", ignoreCase = true)
+fun resolveSigningValue(envKey: String, propKey: String = envKey): String? {
+    val fromEnv = System.getenv(envKey)?.trim()
+    if (!fromEnv.isNullOrEmpty()) return fromEnv
+    val fromProp = keystoreProps.getProperty(propKey)?.trim()
+    return fromProp?.takeIf { it.isNotEmpty() }
+}
+
+val releaseKeystorePath = resolveSigningValue("KEYSTORE_FILE") ?: "signing/mc_autoagent_release.jks"
+val releaseKeystorePassword = resolveSigningValue("KEYSTORE_PASSWORD")
+val releaseKeyAlias = resolveSigningValue("KEY_ALIAS")
+val releaseKeyPassword = resolveSigningValue("KEY_PASSWORD")
 
 android {
     namespace = "com.whatsauto.agent"
@@ -23,8 +34,8 @@ android {
         applicationId = "com.whatsauto.agent"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 4
+        versionName = "1.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -33,8 +44,23 @@ android {
 
         buildConfigField("String", "GITHUB_OWNER", "\"manueltutalcha-boop\"")
         buildConfigField("String", "GITHUB_REPO", "\"whatsauto-agent-android\"")
-        buildConfigField("String", "EXPECTED_CERT_SHA256", "\"$configuredReleaseCertSha256\"")
         buildConfigField("boolean", "ENFORCE_SIGNATURE", "false")
+    }
+
+    signingConfigs {
+        create("release") {
+            val resolvedFile = rootProject.file(releaseKeystorePath)
+            if (resolvedFile.exists() &&
+                !releaseKeystorePassword.isNullOrEmpty() &&
+                !releaseKeyAlias.isNullOrEmpty() &&
+                !releaseKeyPassword.isNullOrEmpty()
+            ) {
+                storeFile = resolvedFile
+                storePassword = releaseKeystorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
     }
 
     buildTypes {
@@ -44,7 +70,8 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            buildConfigField("boolean", "ENFORCE_SIGNATURE", shouldEnforceReleaseSignature.toString())
+            buildConfigField("boolean", "ENFORCE_SIGNATURE", "true")
+            signingConfig = signingConfigs.getByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

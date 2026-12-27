@@ -14,6 +14,10 @@ class SecurityVaultTest {
         assertEquals("Manuel Criollo — MC Digital Solutions", SecurityVault.creatorFull())
         assertEquals("MC AutoAgent", SecurityVault.appDisplayName())
         assertEquals("com.whatsauto.agent", SecurityVault.expectedPackage())
+        assertEquals(
+            "2008EE263909711800F7BE0FEE62F1C427E9FEEB633C36FF79131AFF7251781D",
+            SecurityVault.expectedCertSha256()
+        )
         assertEquals("mcriollo.j23@gmail.com", SecurityVault.contactEmail())
         assertEquals("@mcdigitalsolutions23", SecurityVault.instagramHandle())
         assertEquals(
