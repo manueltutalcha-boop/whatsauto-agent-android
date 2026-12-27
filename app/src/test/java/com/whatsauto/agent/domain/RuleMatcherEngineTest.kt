@@ -31,12 +31,13 @@ class RuleMatcherEngineTest {
     }
 
     @Test
-    fun defaultRules_containsAllTwelveCustomActiveRules() {
+    fun defaultRules_containsSevenCleanClientRules() {
         val rules = DefaultRulesProvider.defaultRules()
-        assertEquals(12, rules.size)
-        assertTrue(rules.all { it.isEnabled })
-        assertEquals(1, rules.count { it.matchType == MatchType.MISSED_CALL })
-        assertEquals(1, rules.count { it.matchType == MatchType.FALLBACK })
+        assertEquals(7, rules.size)
+        assertEquals(6, rules.count { it.isEnabled })
+        assertEquals(1, rules.count { it.matchType == MatchType.MISSED_CALL && it.isEnabled })
+        assertEquals(1, rules.count { it.matchType == MatchType.FALLBACK && !it.isEnabled })
+        assertTrue(rules.any { it.name == "Despedida / Finalizacion" && it.priority == 4 && it.isEnabled })
     }
 
     @Test
@@ -44,24 +45,15 @@ class RuleMatcherEngineTest {
         val rules = DefaultRulesProvider.defaultRules()
 
         val result = engine.findMatch(
-            incomingMessage = "¿Podrías darme una COTIZACIÓN del presupuesto?",
+            incomingMessage = "¿Podrías darme una COTIZACIÓN del catálogo?",
             senderName = "Laura Gomez",
             rules = rules,
             now = fixedNow
         )
 
         assertNotNull(result)
-        assertEquals("Precios / Costos", result!!.rule.name)
+        assertEquals("Precios / Cotizaciones", result!!.rule.name)
         assertTrue(result.renderedReply.contains("Laura"))
-
-        val webCatalogResult = engine.findMatch(
-            incomingMessage = "Quiero ver el catálogo de páginas web",
-            senderName = "Laura Gomez",
-            rules = rules,
-            now = fixedNow
-        )
-        assertNotNull(webCatalogResult)
-        assertEquals("Páginas Web y Apps Android", webCatalogResult!!.rule.name)
     }
 
     @Test
@@ -102,28 +94,27 @@ class RuleMatcherEngineTest {
     @Test
     fun findMatch_usesFallbackOnlyWhenEnabledAndNoPreviousRuleMatches() {
         val defaultRules = DefaultRulesProvider.defaultRules()
-        val disabledFallbackRules = defaultRules.map { rule ->
-            if (rule.matchType == MatchType.FALLBACK) rule.copy(isEnabled = false) else rule
-        }
         val noMatch = engine.findMatch(
-            incomingMessage = "Te envio el comprobante adjunto",
-            senderName = "Mateo Ruiz",
-            rules = disabledFallbackRules,
-            now = fixedNow
-        )
-        assertNull(noMatch)
-
-        val fallbackMatch = engine.findMatch(
             incomingMessage = "Te envio el comprobante adjunto",
             senderName = "Mateo Ruiz",
             rules = defaultRules,
             now = fixedNow
         )
+        assertNull(noMatch)
+
+        val enabledFallbackRules = defaultRules.map { rule ->
+            if (rule.matchType == MatchType.FALLBACK) rule.copy(isEnabled = true) else rule
+        }
+        val fallbackMatch = engine.findMatch(
+            incomingMessage = "Te envio el comprobante adjunto",
+            senderName = "Mateo Ruiz",
+            rules = enabledFallbackRules,
+            now = fixedNow
+        )
 
         assertNotNull(fallbackMatch)
         assertEquals(MatchType.FALLBACK, fallbackMatch!!.rule.matchType)
-        assertTrue(fallbackMatch.renderedReply.contains("¡Quiubo Mateo!"))
-        assertTrue(fallbackMatch.renderedReply.contains("14:35"))
+        assertTrue(fallbackMatch.renderedReply.contains("Hola Mateo, recibí tu mensaje a las 14:35."))
     }
 
     @Test
@@ -188,10 +179,9 @@ class RuleMatcherEngineTest {
 
     @Test
     fun findMatch_returnsNullWhenNoRuleMatchesOrInputIsBlank() {
-        val rulesWithoutFallback = DefaultRulesProvider.defaultRules()
-            .filter { it.matchType != MatchType.FALLBACK }
-        assertNull(engine.findMatch("   ", "Pedro", rulesWithoutFallback, fixedNow))
-        assertNull(engine.findMatch("Mensaje totalmente ajeno sin triggers", "Pedro", rulesWithoutFallback, fixedNow))
+        val rules = DefaultRulesProvider.defaultRules()
+        assertNull(engine.findMatch("   ", "Pedro", rules, fixedNow))
+        assertNull(engine.findMatch("Mensaje totalmente ajeno sin triggers", "Pedro", rules, fixedNow))
     }
 
     @Test
@@ -228,14 +218,13 @@ class RuleMatcherEngineTest {
 
         assertNotNull(missedMatch)
         assertEquals(MatchType.MISSED_CALL, missedMatch!!.rule.matchType)
-        assertTrue(missedMatch.renderedReply.contains("¡Quiubo pues Juan!"))
+        assertTrue(missedMatch.renderedReply.contains("Hola Juan 📞"))
 
         // Regular message matching must never trigger MISSED_CALL rule
-        val rulesWithoutFallback = rules.filter { it.matchType != MatchType.FALLBACK }
         val normalNoMatch = engine.findMatch(
             incomingMessage = "mensaje sin palabras clave",
             senderName = "Juan Pablo",
-            rules = rulesWithoutFallback,
+            rules = rules,
             now = fixedNow
         )
         assertNull(normalNoMatch)
@@ -365,7 +354,7 @@ class RuleMatcherEngineTest {
         )
 
         assertNotNull(result)
-        assertEquals("Precios / Costos", result!!.rule.name)
+        assertEquals("Precios / Cotizaciones", result!!.rule.name)
         assertEquals("cuanto vale", result.matchedKeyword)
         assertEquals("\"cuamto\" + \"bale\" ≈ \"cuanto vale\"", result.matchedDetail)
     }
@@ -409,7 +398,7 @@ class RuleMatcherEngineTest {
         )
 
         assertNotNull(result)
-        assertEquals("Precios / Costos", result!!.rule.name)
+        assertEquals("Precios / Cotizaciones", result!!.rule.name)
         assertEquals("precio", result.matchedKeyword)
         assertEquals("\"presio\" ≈ \"precio\"", result.matchedDetail)
     }
@@ -458,7 +447,7 @@ class RuleMatcherEngineTest {
         )
 
         assertNotNull(result)
-        assertEquals("Urgencias / Llamadas", result!!.rule.name)
+        assertEquals("Urgencias", result!!.rule.name)
         assertEquals("urgente", result.matchedKeyword)
         assertEquals("\"urgnte\" ≈ \"urgente\"", result.matchedDetail)
     }
@@ -504,5 +493,49 @@ class RuleMatcherEngineTest {
         )
         assertNotNull(phoneticExactMatch)
         assertEquals("Confirmacion exacta", phoneticExactMatch!!.rule.name)
+    }
+
+    @Test
+    fun findMatch_handlesConversationClosingWithTyposAndRespectsHigherPriorities() {
+        val rules = DefaultRulesProvider.defaultRules()
+
+        val closing1 = engine.findMatch(
+            incomingMessage = "muchas grasias asta luego",
+            senderName = "Valeria",
+            rules = rules,
+            now = fixedNow
+        )
+        assertNotNull(closing1)
+        assertEquals("Despedida / Finalizacion", closing1!!.rule.name)
+        assertTrue(closing1.renderedReply.contains("Valeria"))
+
+        val priorityOverClosing = engine.findMatch(
+            incomingMessage = "grasias, cuanto vale el servicio",
+            senderName = "Valeria",
+            rules = rules,
+            now = fixedNow
+        )
+        assertNotNull(priorityOverClosing)
+        assertEquals("Precios / Cotizaciones", priorityOverClosing!!.rule.name)
+
+        val closing2 = engine.findMatch(
+            incomingMessage = "todo claro vendiciones",
+            senderName = "Valeria",
+            rules = rules,
+            now = fixedNow
+        )
+        assertNotNull(closing2)
+        assertEquals("Despedida / Finalizacion", closing2!!.rule.name)
+
+        listOf("chaooo", "todo klaro", "eso hera todo", "Listo, hasta luego").forEach { msg ->
+            val match = engine.findMatch(
+                incomingMessage = msg,
+                senderName = "Valeria",
+                rules = rules,
+                now = fixedNow
+            )
+            assertNotNull("Expected closing match for: $msg", match)
+            assertEquals("Expected Despedida / Finalizacion for: $msg", "Despedida / Finalizacion", match!!.rule.name)
+        }
     }
 }
