@@ -5,6 +5,16 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+val configuredReleaseCertSha256: String = (
+    project.findProperty("EXPECTED_CERT_SHA256") as? String
+        ?: System.getenv("EXPECTED_CERT_SHA256")
+        ?: "PLACEHOLDER_CONFIGURE_RELEASE_SHA256"
+    ).trim()
+
+val shouldEnforceReleaseSignature: Boolean =
+    configuredReleaseCertSha256.isNotEmpty() &&
+        !configuredReleaseCertSha256.startsWith("PLACEHOLDER", ignoreCase = true)
+
 android {
     namespace = "com.whatsauto.agent"
     compileSdk = 35
@@ -13,18 +23,28 @@ android {
         applicationId = "com.whatsauto.agent"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
             useSupportLibrary = true
         }
+
+        buildConfigField("String", "GITHUB_OWNER", "\"manueltutalcha-boop\"")
+        buildConfigField("String", "GITHUB_REPO", "\"whatsauto-agent-android\"")
+        buildConfigField("String", "EXPECTED_CERT_SHA256", "\"$configuredReleaseCertSha256\"")
+        buildConfigField("boolean", "ENFORCE_SIGNATURE", "false")
     }
 
     buildTypes {
+        debug {
+            buildConfigField("boolean", "ENFORCE_SIGNATURE", "false")
+        }
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            buildConfigField("boolean", "ENFORCE_SIGNATURE", shouldEnforceReleaseSignature.toString())
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -43,6 +63,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {
@@ -80,5 +101,6 @@ dependencies {
     implementation(libs.kotlinx.coroutines.core)
 
     testImplementation(libs.junit)
+    testImplementation(libs.org.json)
     debugImplementation(libs.androidx.compose.ui.tooling)
 }

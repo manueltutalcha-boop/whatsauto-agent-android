@@ -39,6 +39,12 @@ class AgentRepository(
                     ruleDao.insertAll(DefaultRulesProvider.defaultRules())
                 }
                 settingsRepository.markDefaultRulesSeeded()
+                settingsRepository.markMissedCallRuleSeeded()
+            } else if (!settings.missedCallRuleSeeded) {
+                if (ruleDao.countByMatchType(com.whatsauto.agent.data.local.MatchType.MISSED_CALL) == 0) {
+                    ruleDao.insert(DefaultRulesProvider.defaultMissedCallRule())
+                }
+                settingsRepository.markMissedCallRuleSeeded()
             }
         }
     }

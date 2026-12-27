@@ -12,7 +12,8 @@ data class AgentSettings(
     val scheduleEnabled: Boolean = false,
     val scheduleStartMinutes: Int = 8 * 60,
     val scheduleEndMinutes: Int = 20 * 60,
-    val defaultRulesSeeded: Boolean = false
+    val defaultRulesSeeded: Boolean = false,
+    val missedCallRuleSeeded: Boolean = false
 ) {
     fun isPackageAllowed(packageName: String): Boolean = when (packageName) {
         WHATSAPP_PACKAGE -> enableWhatsApp

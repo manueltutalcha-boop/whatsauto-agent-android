@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">WhatsAutoAgent</string>
-    <string name="notification_listener_label">WhatsAutoAgent (Autorrespuesta)</string>
-    <string name="fgs_channel_name">Servicio del Agente WhatsAuto</string>
-    <string name="fgs_channel_description">Mantiene activo el monitoreo de respuestas automaticas de WhatsApp en segundo plano.</string>
-    <string name="fgs_notification_title">Agente WhatsApp activo</string>
-    <string name="fgs_notification_text">Agente WhatsApp activo - Escuchando mensajes</string>
+    <string name="app_name">MC AutoAgent</string>
+    <string name="notification_listener_label">MC AutoAgent (Autorrespuesta)</string>
+    <string name="fgs_channel_name">Servicio MC AutoAgent</string>
+    <string name="fgs_channel_description">Mantiene activo el monitoreo de respuestas automaticas y llamadas perdidas de WhatsApp en segundo plano.</string>
+    <string name="fgs_notification_title">MC AutoAgent activo</string>
+    <string name="fgs_notification_text">MC AutoAgent activo - Escuchando mensajes y llamadas</string>
     <string name="fgs_action_pause">Pausar</string>
+    <string name="missed_call_channel_name">Alertas de llamadas perdidas</string>
+    <string name="missed_call_channel_description">Notificacion de respaldo con 1 toque cuando una llamada perdida de WhatsApp no permite respuesta directa.</string>
 </resources>

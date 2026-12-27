@@ -10,6 +10,9 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -21,6 +24,8 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.whatsauto.agent.ui.components.AboutSupportDialog
+import com.whatsauto.agent.ui.components.UpdateAvailableDialog
 import com.whatsauto.agent.ui.navigation.AppDestination
 import com.whatsauto.agent.ui.state.MainViewModel
 import com.whatsauto.agent.ui.theme.AccentEmerald
@@ -28,6 +33,7 @@ import com.whatsauto.agent.ui.theme.AccentEmeraldMuted
 import com.whatsauto.agent.ui.theme.BackgroundDark
 import com.whatsauto.agent.ui.theme.SurfaceDark
 import com.whatsauto.agent.ui.theme.TextSecondary
+import com.whatsauto.agent.update.ApkDownloaderInstaller
 
 @Composable
 fun WhatsAutoApp(viewModel: MainViewModel) {
@@ -42,6 +48,10 @@ fun WhatsAutoApp(viewModel: MainViewModel) {
     val todayRepliesCount by viewModel.todayRepliesCount.collectAsStateWithLifecycle()
     val totalRepliesCount by viewModel.totalRepliesCount.collectAsStateWithLifecycle()
     val permissionStatus by viewModel.permissionStatus.collectAsStateWithLifecycle()
+    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+    val debugSimulateTamper by viewModel.debugSimulateTamper.collectAsStateWithLifecycle()
+
+    var showAboutDialog by remember { mutableStateOf(false) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.refreshPermissions(context)
@@ -106,7 +116,8 @@ fun WhatsAutoApp(viewModel: MainViewModel) {
                     },
                     onRefreshPermissions = {
                         viewModel.refreshPermissions(context)
-                    }
+                    },
+                    onOpenAbout = { showAboutDialog = true }
                 )
             }
 
@@ -121,7 +132,10 @@ fun WhatsAutoApp(viewModel: MainViewModel) {
 
             composable(AppDestination.SIMULATOR.route) {
                 SimulatorScreen(
-                    onEvaluate = viewModel::simulateMessage
+                    debugSimulateTamper = debugSimulateTamper,
+                    onSetDebugSimulateTamper = viewModel::setDebugSimulateTamper,
+                    onEvaluate = viewModel::simulateMessage,
+                    onEvaluateMissedCall = viewModel::simulateMissedCall
                 )
             }
 
@@ -138,9 +152,30 @@ fun WhatsAutoApp(viewModel: MainViewModel) {
                     onSetExcludedContactsCsv = viewModel::setExcludedContactsCsv,
                     onSetUseWhitelistMode = viewModel::setUseWhitelistMode,
                     onSetScheduleEnabled = viewModel::setScheduleEnabled,
-                    onSetScheduleRange = viewModel::setScheduleRange
+                    onSetScheduleRange = viewModel::setScheduleRange,
+                    onOpenAbout = { showAboutDialog = true }
                 )
             }
         }
+    }
+
+    if (showAboutDialog) {
+        AboutSupportDialog(
+            isCheckingUpdate = updateState.isChecking,
+            updateFeedbackMessage = updateState.feedbackMessage,
+            onCheckUpdatesNow = { viewModel.checkForUpdates(manual = true) },
+            onDismiss = { showAboutDialog = false }
+        )
+    }
+
+    updateState.availableRelease?.let { release ->
+        UpdateAvailableDialog(
+            release = release,
+            onDownloadAndInstall = {
+                viewModel.dismissUpdateDialog()
+                ApkDownloaderInstaller.downloadAndInstall(context, release)
+            },
+            onDismiss = viewModel::dismissUpdateDialog
+        )
     }
 }

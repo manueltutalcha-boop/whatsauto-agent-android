@@ -2,7 +2,17 @@ package com.whatsauto.agent.data.local
 
 object DefaultRulesProvider {
 
+    fun defaultMissedCallRule(): ReplyRuleEntity = ReplyRuleEntity(
+        name = "Llamadas Perdidas de WhatsApp",
+        keywords = "",
+        replyTemplate = "¡Quiubo pues {nombre}! 🤠📞 Vi que me marcaste por WhatsApp pero ahorita mismo no puedo contestar 😅 Déjame escrito qué necesitas o una nota de voz y apenas me desocupe te devuelvo la llamada o te respondo de una 📲⚡",
+        matchType = MatchType.MISSED_CALL,
+        priority = 1,
+        isEnabled = true
+    )
+
     fun defaultRules(): List<ReplyRuleEntity> = listOf(
+        defaultMissedCallRule(),
         ReplyRuleEntity(
             name = "Saludo",
             keywords = "hola, buenas, buenos dias, buenas tardes, buenas noches, hey, que tal",

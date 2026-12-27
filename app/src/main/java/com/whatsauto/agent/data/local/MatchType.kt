@@ -19,5 +19,9 @@ enum class MatchType(
     FALLBACK(
         label = "Respaldo (Fallback)",
         description = "Responde solo si ninguna otra regla anterior coincidio"
+    ),
+    MISSED_CALL(
+        label = "Llamada perdida de WhatsApp",
+        description = "Responde automaticamente cuando pierdes una llamada o videollamada de WhatsApp"
     )
 }

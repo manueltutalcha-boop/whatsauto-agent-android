@@ -34,6 +34,7 @@ class SettingsRepository(private val context: Context) {
         val SCHEDULE_START_MINUTES = intPreferencesKey("schedule_start_minutes")
         val SCHEDULE_END_MINUTES = intPreferencesKey("schedule_end_minutes")
         val DEFAULT_RULES_SEEDED = booleanPreferencesKey("default_rules_seeded")
+        val MISSED_CALL_RULE_SEEDED = booleanPreferencesKey("missed_call_rule_seeded")
     }
 
     val settingsFlow: Flow<AgentSettings> = context.agentDataStore.data
@@ -57,7 +58,8 @@ class SettingsRepository(private val context: Context) {
                 scheduleEnabled = prefs[Keys.SCHEDULE_ENABLED] ?: false,
                 scheduleStartMinutes = (prefs[Keys.SCHEDULE_START_MINUTES] ?: (8 * 60)).coerceIn(0, 1439),
                 scheduleEndMinutes = (prefs[Keys.SCHEDULE_END_MINUTES] ?: (20 * 60)).coerceIn(0, 1439),
-                defaultRulesSeeded = prefs[Keys.DEFAULT_RULES_SEEDED] ?: false
+                defaultRulesSeeded = prefs[Keys.DEFAULT_RULES_SEEDED] ?: false,
+                missedCallRuleSeeded = prefs[Keys.MISSED_CALL_RULE_SEEDED] ?: false
             )
         }
 
@@ -108,5 +110,9 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun markDefaultRulesSeeded() {
         context.agentDataStore.edit { it[Keys.DEFAULT_RULES_SEEDED] = true }
+    }
+
+    suspend fun markMissedCallRuleSeeded() {
+        context.agentDataStore.edit { it[Keys.MISSED_CALL_RULE_SEEDED] = true }
     }
 }

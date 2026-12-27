@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Security
@@ -30,11 +31,13 @@ import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,6 +47,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.whatsauto.agent.data.preferences.AgentSettings
+import com.whatsauto.agent.security.SecurityVault
 import com.whatsauto.agent.ui.components.PanelCard
 import com.whatsauto.agent.ui.components.StatusPill
 import com.whatsauto.agent.ui.theme.AccentAmber
@@ -68,9 +72,12 @@ fun DashboardScreen(
     totalRepliesCount: Int,
     activeRulesCount: Int,
     onToggleMaster: (Boolean) -> Unit,
-    onRefreshPermissions: () -> Unit
+    onRefreshPermissions: () -> Unit,
+    onOpenAbout: () -> Unit
 ) {
     val context = LocalContext.current
+    val appTitle = remember { SecurityVault.appDisplayName() }
+    val appSubtitle = remember { SecurityVault.appSubtitle() }
 
     val postNotificationLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -86,15 +93,31 @@ fun DashboardScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = "WhatsAutoAgent",
-                    style = MaterialTheme.typography.headlineSmall
-                )
-                Text(
-                    text = "Agente autonomo local para WhatsApp y WhatsApp Business",
-                    style = MaterialTheme.typography.bodyMedium
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = appTitle,
+                        style = MaterialTheme.typography.headlineSmall
+                    )
+                    Text(
+                        text = appSubtitle,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+                IconButton(onClick = onOpenAbout) {
+                    Icon(
+                        imageVector = Icons.Rounded.Info,
+                        contentDescription = "Acerca de y Soporte Oficial",
+                        tint = TextSecondary
+                    )
+                }
             }
         }
 

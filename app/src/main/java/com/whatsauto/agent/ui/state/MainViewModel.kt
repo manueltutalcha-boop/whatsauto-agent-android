@@ -4,12 +4,15 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.whatsauto.agent.BuildConfig
 import com.whatsauto.agent.data.local.ReplyLogEntity
 import com.whatsauto.agent.data.local.ReplyRuleEntity
 import com.whatsauto.agent.data.preferences.AgentSettings
 import com.whatsauto.agent.di.AppContainer
 import com.whatsauto.agent.domain.MatchResult
 import com.whatsauto.agent.service.AgentForegroundService
+import com.whatsauto.agent.update.ReleaseUpdateInfo
+import com.whatsauto.agent.update.UpdateCheckResult
 import com.whatsauto.agent.util.PermissionHelper
 import com.whatsauto.agent.util.PermissionStatus
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,7 +29,14 @@ data class SimulationEvaluation(
     val matchResult: MatchResult?,
     val blockedByContactFilter: Boolean,
     val outsideSchedule: Boolean,
-    val normalizedMessage: String
+    val normalizedMessage: String,
+    val isMissedCallSimulation: Boolean = false
+)
+
+data class UpdateUiState(
+    val isChecking: Boolean = false,
+    val availableRelease: ReleaseUpdateInfo? = null,
+    val feedbackMessage: String? = null
 )
 
 class MainViewModel(
@@ -71,6 +81,12 @@ class MainViewModel(
     private val _permissionStatus = MutableStateFlow(PermissionStatus())
     val permissionStatus: StateFlow<PermissionStatus> = _permissionStatus.asStateFlow()
 
+    private val _updateState = MutableStateFlow(UpdateUiState())
+    val updateState: StateFlow<UpdateUiState> = _updateState.asStateFlow()
+
+    private val _debugSimulateTamper = MutableStateFlow(false)
+    val debugSimulateTamper: StateFlow<Boolean> = _debugSimulateTamper.asStateFlow()
+
     init {
         viewModelScope.launch {
             container.agentRepository.ensureDefaultRulesSeeded()
@@ -79,6 +95,50 @@ class MainViewModel(
 
     fun refreshPermissions(context: Context) {
         _permissionStatus.value = PermissionHelper.checkAll(context)
+    }
+
+    fun setDebugSimulateTamper(enabled: Boolean) {
+        if (BuildConfig.DEBUG) {
+            _debugSimulateTamper.value = enabled
+        }
+    }
+
+    fun checkForUpdates(manual: Boolean) {
+        if (_updateState.value.isChecking) return
+        viewModelScope.launch {
+            _updateState.value = _updateState.value.copy(
+                isChecking = true,
+                feedbackMessage = if (manual) null else _updateState.value.feedbackMessage
+            )
+            val result = container.gitHubUpdateChecker.checkLatestRelease(
+                owner = BuildConfig.GITHUB_OWNER,
+                repo = BuildConfig.GITHUB_REPO,
+                currentVersion = BuildConfig.VERSION_NAME
+            )
+            _updateState.value = when (result) {
+                is UpdateCheckResult.UpdateAvailable -> UpdateUiState(
+                    isChecking = false,
+                    availableRelease = result.release,
+                    feedbackMessage = "Nueva version disponible: v${result.release.versionName}"
+                )
+
+                UpdateCheckResult.UpToDate -> UpdateUiState(
+                    isChecking = false,
+                    availableRelease = null,
+                    feedbackMessage = if (manual) "Ya tienes la ultima version instalada (v${BuildConfig.VERSION_NAME})." else null
+                )
+
+                is UpdateCheckResult.Error -> UpdateUiState(
+                    isChecking = false,
+                    availableRelease = null,
+                    feedbackMessage = if (manual) "No se pudo verificar ahora (${result.message})." else null
+                )
+            }
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        _updateState.value = _updateState.value.copy(availableRelease = null)
     }
 
     fun setMasterEnabled(context: Context, enabled: Boolean) {
@@ -174,7 +234,39 @@ class MainViewModel(
             matchResult = match,
             blockedByContactFilter = blocked,
             outsideSchedule = !withinSchedule,
-            normalizedMessage = normalized
+            normalizedMessage = normalized,
+            isMissedCallSimulation = false
+        )
+    }
+
+    fun simulateMissedCall(senderName: String): SimulationEvaluation {
+        val currentSettings = settings.value
+        val engine = container.ruleMatcherEngine
+        val now = LocalDateTime.now()
+        val blocked = engine.isContactBlocked(
+            senderName = senderName,
+            contactsCsv = currentSettings.excludedContactsCsv,
+            useWhitelistMode = currentSettings.useWhitelistMode
+        )
+        val withinSchedule = engine.isWithinSchedule(
+            now = now.toLocalTime(),
+            startMinutes = currentSettings.scheduleStartMinutes,
+            endMinutes = currentSettings.scheduleEndMinutes,
+            scheduleEnabled = currentSettings.scheduleEnabled
+        )
+        val match = engine.findMissedCallMatch(
+            senderName = senderName,
+            rules = rules.value,
+            now = now
+        )
+        return SimulationEvaluation(
+            senderName = senderName,
+            message = "📞 Llamada perdida de WhatsApp",
+            matchResult = match,
+            blockedByContactFilter = blocked,
+            outsideSchedule = !withinSchedule,
+            normalizedMessage = "llamada perdida",
+            isMissedCallSimulation = true
         )
     }
 

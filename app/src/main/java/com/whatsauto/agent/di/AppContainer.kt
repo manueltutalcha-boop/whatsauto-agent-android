@@ -34,4 +34,8 @@ class AppContainer(context: Context) {
     val antiSpamGuard: AntiSpamGuard by lazy {
         AntiSpamGuard()
     }
+
+    val gitHubUpdateChecker: com.whatsauto.agent.update.GitHubUpdateChecker by lazy {
+        com.whatsauto.agent.update.GitHubUpdateChecker()
+    }
 }

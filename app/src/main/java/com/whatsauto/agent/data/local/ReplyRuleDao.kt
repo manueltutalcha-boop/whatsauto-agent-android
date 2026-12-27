@@ -20,6 +20,9 @@ interface ReplyRuleDao {
     @Query("SELECT COUNT(*) FROM reply_rules")
     suspend fun count(): Int
 
+    @Query("SELECT COUNT(*) FROM reply_rules WHERE matchType = :matchType")
+    suspend fun countByMatchType(matchType: MatchType): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(rule: ReplyRuleEntity): Long
 

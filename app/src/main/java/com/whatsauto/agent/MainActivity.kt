@@ -5,7 +5,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.whatsauto.agent.security.IntegrityChecker
+import com.whatsauto.agent.security.SecurityWatermarkContainer
 import com.whatsauto.agent.ui.screens.WhatsAutoApp
 import com.whatsauto.agent.ui.state.MainViewModel
 import com.whatsauto.agent.ui.theme.WhatsAutoTheme
@@ -26,7 +32,22 @@ class MainActivity : ComponentActivity() {
                 val mainViewModel: MainViewModel = viewModel(
                     factory = MainViewModel.provideFactory(appContainer)
                 )
-                WhatsAutoApp(viewModel = mainViewModel)
+                val integrityReport = remember { IntegrityChecker.evaluate(applicationContext) }
+                val debugSimulateTamper by mainViewModel.debugSimulateTamper.collectAsStateWithLifecycle()
+                val effectiveTampered = integrityReport.isTampered ||
+                    (BuildConfig.DEBUG && debugSimulateTamper)
+
+                LaunchedEffect(Unit) {
+                    mainViewModel.checkForUpdates(manual = false)
+                }
+
+                SecurityWatermarkContainer(
+                    isTampered = effectiveTampered,
+                    isDebugSimulated = BuildConfig.DEBUG && debugSimulateTamper && !integrityReport.isTampered,
+                    onDisableDebugSimulation = { mainViewModel.setDebugSimulateTamper(false) }
+                ) {
+                    WhatsAutoApp(viewModel = mainViewModel)
+                }
             }
         }
     }

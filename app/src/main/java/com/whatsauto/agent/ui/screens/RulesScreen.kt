@@ -265,14 +265,16 @@ private fun RuleItemCard(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val isSpecialMode = rule.matchType == MatchType.FALLBACK || rule.matchType == MatchType.MISSED_CALL
             StatusPill(
                 text = rule.matchType.label,
-                textColor = if (rule.matchType == MatchType.FALLBACK) AccentAmber else TextPrimary,
-                backgroundColor = if (rule.matchType == MatchType.FALLBACK) AccentAmberMuted else SurfaceElevated
+                textColor = if (isSpecialMode) AccentAmber else TextPrimary,
+                backgroundColor = if (isSpecialMode) AccentAmberMuted else SurfaceElevated
             )
         }
 
-        if (rule.matchType != MatchType.FALLBACK && rule.keywords.isNotBlank()) {
+        val usesKeywords = rule.matchType != MatchType.FALLBACK && rule.matchType != MatchType.MISSED_CALL
+        if (usesKeywords && rule.keywords.isNotBlank()) {
             Spacer(modifier = Modifier.height(10.dp))
             val chips = rule.keywords
                 .split(",", "\n", ";")
@@ -466,7 +468,8 @@ private fun RuleEditorDialog(
                     )
                 }
 
-                if (matchType != MatchType.FALLBACK) {
+                val requiresKeywords = matchType != MatchType.FALLBACK && matchType != MatchType.MISSED_CALL
+                if (requiresKeywords) {
                     OutlinedTextField(
                         value = keywords,
                         onValueChange = {
@@ -564,19 +567,24 @@ private fun RuleEditorDialog(
                     val trimmedName = name.trim()
                     val trimmedKeywords = keywords.trim()
                     val trimmedReply = replyTemplate.trim()
+                    val needsKeywords = matchType != MatchType.FALLBACK && matchType != MatchType.MISSED_CALL
                     when {
                         trimmedName.isEmpty() -> errorMessage = "Ingresa un nombre para la regla."
-                        matchType != MatchType.FALLBACK && trimmedKeywords.isEmpty() ->
+                        needsKeywords && trimmedKeywords.isEmpty() ->
                             errorMessage = "Ingresa al menos una palabra clave o frase."
                         trimmedReply.isEmpty() -> errorMessage = "Escribe la respuesta automatica."
                         else -> {
                             val parsedPriority = priorityText.toIntOrNull()?.coerceIn(1, 999)
-                                ?: if (matchType == MatchType.FALLBACK) 99 else 10
+                                ?: when (matchType) {
+                                    MatchType.FALLBACK -> 99
+                                    MatchType.MISSED_CALL -> 1
+                                    else -> 10
+                                }
                             onSave(
                                 ReplyRuleEntity(
                                     id = initialRule?.id ?: 0L,
                                     name = trimmedName,
-                                    keywords = if (matchType == MatchType.FALLBACK) "" else trimmedKeywords,
+                                    keywords = if (needsKeywords) trimmedKeywords else "",
                                     replyTemplate = trimmedReply,
                                     matchType = matchType,
                                     priority = parsedPriority,

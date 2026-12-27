@@ -3,7 +3,6 @@ package com.whatsauto.agent.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -14,18 +13,25 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CallMissed
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -36,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
+import com.whatsauto.agent.BuildConfig
 import com.whatsauto.agent.ui.components.PanelCard
 import com.whatsauto.agent.ui.components.StatusPill
 import com.whatsauto.agent.ui.state.SimulationEvaluation
@@ -54,12 +61,20 @@ import com.whatsauto.agent.ui.theme.TextSecondary
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SimulatorScreen(
-    onEvaluate: (senderName: String, message: String) -> SimulationEvaluation
+    debugSimulateTamper: Boolean,
+    onSetDebugSimulateTamper: (Boolean) -> Unit,
+    onEvaluate: (senderName: String, message: String) -> SimulationEvaluation,
+    onEvaluateMissedCall: (senderName: String) -> SimulationEvaluation
 ) {
     var senderName by remember { mutableStateOf("Carlos Perez") }
     var incomingMessage by remember { mutableStateOf("Buenas, cuanto cuesta?") }
+    var simulateMissedCallMode by remember { mutableStateOf(false) }
 
-    val evaluation = onEvaluate(senderName, incomingMessage)
+    val evaluation = if (simulateMissedCallMode) {
+        onEvaluateMissedCall(senderName)
+    } else {
+        onEvaluate(senderName, incomingMessage)
+    }
 
     val textFieldColors = OutlinedTextFieldDefaults.colors(
         focusedBorderColor = AccentEmerald,
@@ -91,7 +106,7 @@ fun SimulatorScreen(
                     style = MaterialTheme.typography.headlineSmall
                 )
                 Text(
-                    text = "Simula un mensaje entrante de WhatsApp y verifica al instante que responderia el agente.",
+                    text = "Simula un mensaje o una llamada perdida de WhatsApp y verifica al instante que responderia MC AutoAgent.",
                     style = MaterialTheme.typography.bodyMedium
                 )
             }
@@ -113,7 +128,10 @@ fun SimulatorScreen(
 
                 OutlinedTextField(
                     value = incomingMessage,
-                    onValueChange = { incomingMessage = it },
+                    onValueChange = {
+                        incomingMessage = it
+                        simulateMissedCallMode = false
+                    },
                     label = { Text("Mensaje recibido simulado") },
                     placeholder = { Text("Escribe un mensaje de prueba...") },
                     minLines = 2,
@@ -124,8 +142,24 @@ fun SimulatorScreen(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
+                Button(
+                    onClick = { simulateMissedCallMode = true },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (simulateMissedCallMode) AccentAmber else SurfaceElevated,
+                        contentColor = if (simulateMissedCallMode) BackgroundDark else AccentAmber
+                    )
+                ) {
+                    Icon(imageVector = Icons.Rounded.CallMissed, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Simular llamada perdida 📞")
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
                 Text(
-                    text = "Pruebas rapidas:",
+                    text = "Pruebas rapidas de mensajes:",
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary
                 )
@@ -136,7 +170,10 @@ fun SimulatorScreen(
                 ) {
                     quickExamples.forEach { sample ->
                         AssistChip(
-                            onClick = { incomingMessage = sample },
+                            onClick = {
+                                incomingMessage = sample
+                                simulateMissedCallMode = false
+                            },
                             label = { Text(sample, style = MaterialTheme.typography.labelSmall) },
                             colors = AssistChipDefaults.assistChipColors(
                                 containerColor = SurfaceElevated,
@@ -209,7 +246,11 @@ fun SimulatorScreen(
                                 tint = AccentEmerald
                             )
                             Text(
-                                text = "Coincidencia encontrada",
+                                text = if (evaluation.isMissedCallSimulation) {
+                                    "Regla de llamada perdida activa"
+                                } else {
+                                    "Coincidencia encontrada"
+                                },
                                 style = MaterialTheme.typography.titleMedium,
                                 color = AccentEmerald
                             )
@@ -234,17 +275,21 @@ fun SimulatorScreen(
                         )
                         StatusPill(
                             text = match.rule.matchType.label,
-                            textColor = AccentEmerald,
-                            backgroundColor = AccentEmeraldMuted
+                            textColor = if (evaluation.isMissedCallSimulation) AccentAmber else AccentEmerald,
+                            backgroundColor = if (evaluation.isMissedCallSimulation) AccentAmberMuted else AccentEmeraldMuted
                         )
                     }
 
                     Spacer(modifier = Modifier.height(8.dp))
 
                     val detailText = buildString {
-                        append("Texto normalizado: \"${match.normalizedIncoming}\"")
-                        match.matchedKeyword?.let {
-                            append("  •  Palabra detectada: \"$it\"")
+                        if (evaluation.isMissedCallSimulation) {
+                            append("Evento simulado: Llamada perdida de WhatsApp")
+                        } else {
+                            append("Texto normalizado: \"${match.normalizedIncoming}\"")
+                            match.matchedKeyword?.let {
+                                append("  •  Palabra detectada: \"$it\"")
+                            }
                         }
                     }
                     Text(
@@ -276,7 +321,7 @@ fun SimulatorScreen(
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = incomingMessage,
+                                text = evaluation.message,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = TextPrimary
                             )
@@ -291,7 +336,7 @@ fun SimulatorScreen(
                                 .padding(10.dp)
                         ) {
                             Text(
-                                text = "WhatsAutoAgent (Respuesta automatica)",
+                                text = "MC AutoAgent (Respuesta automatica)",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = AccentEmerald
                             )
@@ -307,7 +352,11 @@ fun SimulatorScreen(
             } else {
                 PanelCard(
                     modifier = Modifier.fillMaxWidth(),
-                    borderColor = if (incomingMessage.isBlank()) BorderSubtle else AccentRed.copy(alpha = 0.4f)
+                    borderColor = if (!evaluation.isMissedCallSimulation && incomingMessage.isBlank()) {
+                        BorderSubtle
+                    } else {
+                        AccentRed.copy(alpha = 0.4f)
+                    }
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -316,32 +365,88 @@ fun SimulatorScreen(
                         Icon(
                             imageVector = Icons.Rounded.Info,
                             contentDescription = null,
-                            tint = if (incomingMessage.isBlank()) TextSecondary else AccentRed
+                            tint = if (!evaluation.isMissedCallSimulation && incomingMessage.isBlank()) {
+                                TextSecondary
+                            } else {
+                                AccentRed
+                            }
                         )
                         Text(
-                            text = if (incomingMessage.isBlank()) {
-                                "Escribe un mensaje para simular"
-                            } else {
-                                "Sin coincidencia (no se responderia)"
+                            text = when {
+                                evaluation.isMissedCallSimulation -> "Sin regla de llamada perdida activa"
+                                incomingMessage.isBlank() -> "Escribe un mensaje para simular"
+                                else -> "Sin coincidencia (no se responderia)"
                             },
                             style = MaterialTheme.typography.titleMedium
                         )
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = if (incomingMessage.isBlank()) {
-                            "Ingresa texto arriba o elige un ejemplo rapido para ver la regla ganadora."
-                        } else {
-                            "Ninguna regla activa coincide con \"${evaluation.normalizedMessage}\". Puedes activar la regla \"Respuesta General (Respaldo)\" en la pestana Reglas si deseas responder a cualquier mensaje."
+                        text = when {
+                            evaluation.isMissedCallSimulation ->
+                                "Activa o crea una regla con modo \"Llamada perdida de WhatsApp\" en la pestana Reglas."
+                            incomingMessage.isBlank() ->
+                                "Ingresa texto arriba o elige un ejemplo rapido para ver la regla ganadora."
+                            else ->
+                                "Ninguna regla activa coincide con \"${evaluation.normalizedMessage}\". Puedes activar la regla \"Respuesta General (Respaldo)\" en la pestana Reglas si deseas responder a cualquier mensaje."
                         },
                         style = MaterialTheme.typography.bodySmall
                     )
-                    if (incomingMessage.isNotBlank()) {
+                    if (evaluation.isMissedCallSimulation || incomingMessage.isNotBlank()) {
                         Spacer(modifier = Modifier.height(8.dp))
                         StatusPill(
                             text = "Silencio seguro activado",
                             textColor = AccentRed,
                             backgroundColor = AccentRedMuted
+                        )
+                    }
+                }
+            }
+        }
+
+        if (BuildConfig.DEBUG) {
+            item {
+                PanelCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    borderColor = AccentRed.copy(alpha = 0.45f)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Security,
+                                contentDescription = null,
+                                tint = AccentRed
+                            )
+                            Column {
+                                Text(
+                                    text = "Simular alerta de app clonada",
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                Text(
+                                    text = "Solo visible en DEBUG para verificar marca de agua roja y aviso bloqueante.",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Switch(
+                            checked = debugSimulateTamper,
+                            onCheckedChange = onSetDebugSimulateTamper,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = BackgroundDark,
+                                checkedTrackColor = AccentRed,
+                                uncheckedThumbColor = TextSecondary,
+                                uncheckedTrackColor = SurfaceElevated,
+                                uncheckedBorderColor = BorderSubtle
+                            )
                         )
                     }
                 }

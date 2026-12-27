@@ -23,13 +23,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -52,8 +55,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.whatsauto.agent.BuildConfig
 import com.whatsauto.agent.data.local.ReplyLogEntity
 import com.whatsauto.agent.data.preferences.AgentSettings
+import com.whatsauto.agent.security.SecurityVault
 import com.whatsauto.agent.ui.components.PanelCard
 import com.whatsauto.agent.ui.components.StatusPill
 import com.whatsauto.agent.ui.theme.AccentAmber
@@ -87,7 +92,8 @@ fun HistorySettingsScreen(
     onSetExcludedContactsCsv: (String) -> Unit,
     onSetUseWhitelistMode: (Boolean) -> Unit,
     onSetScheduleEnabled: (Boolean) -> Unit,
-    onSetScheduleRange: (Int, Int) -> Unit
+    onSetScheduleRange: (Int, Int) -> Unit,
+    onOpenAbout: () -> Unit
 ) {
     var selectedSection by remember { mutableIntStateOf(0) } // 0 = Historial, 1 = Ajustes
     var showClearDialog by remember { mutableStateOf(false) }
@@ -99,10 +105,23 @@ fun HistorySettingsScreen(
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(
-                text = "Historial y Ajustes",
-                style = MaterialTheme.typography.headlineSmall
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Historial y Ajustes",
+                    style = MaterialTheme.typography.headlineSmall
+                )
+                IconButton(onClick = onOpenAbout) {
+                    Icon(
+                        imageVector = Icons.Rounded.Info,
+                        contentDescription = "Acerca de y Soporte Oficial",
+                        tint = TextSecondary
+                    )
+                }
+            }
 
             Row(
                 modifier = Modifier
@@ -143,7 +162,8 @@ fun HistorySettingsScreen(
                 onSetExcludedContactsCsv = onSetExcludedContactsCsv,
                 onSetUseWhitelistMode = onSetUseWhitelistMode,
                 onSetScheduleEnabled = onSetScheduleEnabled,
-                onSetScheduleRange = onSetScheduleRange
+                onSetScheduleRange = onSetScheduleRange,
+                onOpenAbout = onOpenAbout
             )
         }
     }
@@ -327,7 +347,8 @@ private fun SettingsSection(
     onSetExcludedContactsCsv: (String) -> Unit,
     onSetUseWhitelistMode: (Boolean) -> Unit,
     onSetScheduleEnabled: (Boolean) -> Unit,
-    onSetScheduleRange: (Int, Int) -> Unit
+    onSetScheduleRange: (Int, Int) -> Unit,
+    onOpenAbout: () -> Unit
 ) {
     val context = LocalContext.current
     var contactsDraft by remember { mutableStateOf(settings.excludedContactsCsv) }
@@ -649,6 +670,48 @@ private fun SettingsSection(
                             )
                         }
                     }
+                }
+            }
+        }
+
+        item {
+            PanelCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenAbout),
+                borderColor = AccentEmerald.copy(alpha = 0.4f)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.VerifiedUser,
+                            contentDescription = null,
+                            tint = AccentEmerald
+                        )
+                        Column {
+                            Text(
+                                text = "Acerca de y Soporte Oficial",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                text = "${SecurityVault.creatorFull()} • v${BuildConfig.VERSION_NAME}",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                    StatusPill(
+                        text = "Abrir",
+                        textColor = AccentEmerald,
+                        backgroundColor = AccentEmeraldMuted
+                    )
                 }
             }
         }

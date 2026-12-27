@@ -198,4 +198,76 @@ class RuleMatcherEngineTest {
         assertFalse(engine.isContactBlocked("Mamá", csv, useWhitelistMode = true))
         assertTrue(engine.isContactBlocked("Cliente Nuevo", csv, useWhitelistMode = true))
     }
+
+    @Test
+    fun findMissedCallMatch_returnsDefaultMissedCallReplyAndIgnoresNormalTextMatches() {
+        val rules = DefaultRulesProvider.defaultRules()
+
+        val missedMatch = engine.findMissedCallMatch(
+            senderName = "Juan Pablo",
+            rules = rules,
+            now = fixedNow
+        )
+
+        assertNotNull(missedMatch)
+        assertEquals(MatchType.MISSED_CALL, missedMatch!!.rule.matchType)
+        assertTrue(missedMatch.renderedReply.contains("¡Quiubo pues Juan!"))
+
+        // Regular message matching must never trigger MISSED_CALL rule
+        val normalNoMatch = engine.findMatch(
+            incomingMessage = "mensaje sin palabras clave",
+            senderName = "Juan Pablo",
+            rules = rules,
+            now = fixedNow
+        )
+        assertNull(normalNoMatch)
+    }
+
+    @Test
+    fun classifyCallNotification_distinguishesMissedFromActiveIncomingCalls() {
+        assertEquals(
+            CallNotificationKind.MISSED_CALL,
+            engine.classifyCallNotification("missed_call", "Carlos", "Llamada de voz perdida")
+        )
+        assertEquals(
+            CallNotificationKind.MISSED_CALL,
+            engine.classifyCallNotification(null, "Ana", "Videollamada perdida")
+        )
+        assertEquals(
+            CallNotificationKind.MISSED_CALL,
+            engine.classifyCallNotification(null, "Missed voice call from Pedro", "")
+        )
+        assertEquals(
+            CallNotificationKind.ACTIVE_OR_INCOMING_CALL,
+            engine.classifyCallNotification("call", "Carlos", "Llamada entrante de WhatsApp")
+        )
+        assertEquals(
+            CallNotificationKind.ACTIVE_OR_INCOMING_CALL,
+            engine.classifyCallNotification(null, "Carlos", "Incoming video call")
+        )
+        assertEquals(
+            CallNotificationKind.ACTIVE_OR_INCOMING_CALL,
+            engine.classifyCallNotification(null, "Carlos", "Llamada en curso")
+        )
+        assertEquals(
+            CallNotificationKind.NOT_A_CALL,
+            engine.classifyCallNotification("msg", "Carlos", "Hola, cual es el precio?")
+        )
+    }
+
+    @Test
+    fun extractMissedCallSender_handlesStandardAndPhraseTitles() {
+        assertEquals(
+            "Maria Gomez",
+            engine.extractMissedCallSender("Maria Gomez", "Llamada de voz perdida")
+        )
+        assertEquals(
+            "Carlos Ruiz",
+            engine.extractMissedCallSender("Llamada perdida de Carlos Ruiz", "")
+        )
+        assertEquals(
+            "Sofia",
+            engine.extractMissedCallSender("Missed video call from Sofia", "")
+        )
+    }
 }

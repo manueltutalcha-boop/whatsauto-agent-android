@@ -1,18 +1,26 @@
 package com.whatsauto.agent.service
 
 import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.RemoteInput as PlatformRemoteInput
+import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput as CompatRemoteInput
+import com.whatsauto.agent.R
 import com.whatsauto.agent.WhatsAutoApplication
 import com.whatsauto.agent.data.preferences.AgentSettings
 import com.whatsauto.agent.di.AppContainer
+import com.whatsauto.agent.domain.CallNotificationKind
+import com.whatsauto.agent.security.IntegrityChecker
+import com.whatsauto.agent.util.PermissionHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -20,6 +28,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalDateTime
+import java.util.concurrent.ConcurrentHashMap
 
 class WhatsAppNotificationListenerService : NotificationListenerService() {
 
@@ -28,12 +37,15 @@ class WhatsAppNotificationListenerService : NotificationListenerService() {
     @Volatile
     private var serviceStartTimeMs: Long = System.currentTimeMillis()
 
+    private val cachedReplyActions = ConcurrentHashMap<String, CachedReplyAction>()
+
     private val container: AppContainer?
         get() = (application as? WhatsAutoApplication)?.container
 
     override fun onCreate() {
         super.onCreate()
         serviceStartTimeMs = System.currentTimeMillis()
+        ensureMissedCallFallbackChannel()
     }
 
     override fun onListenerConnected() {
@@ -51,7 +63,7 @@ class WhatsAppNotificationListenerService : NotificationListenerService() {
                 }
             }
             val settings = appContainer.settingsRepository.getSettings()
-            if (settings.masterEnabled) {
+            if (settings.masterEnabled && !IntegrityChecker.isTampered(applicationContext)) {
                 AgentForegroundService.start(applicationContext)
             }
         }
@@ -63,6 +75,11 @@ class WhatsAppNotificationListenerService : NotificationListenerService() {
         if (packageName != AgentSettings.WHATSAPP_PACKAGE &&
             packageName != AgentSettings.WHATSAPP_BUSINESS_PACKAGE
         ) {
+            return
+        }
+
+        if (IntegrityChecker.isTampered(applicationContext)) {
+            Log.w(TAG, "Motor desactivado por deteccion de integridad alterada.")
             return
         }
 
@@ -78,14 +95,65 @@ class WhatsAppNotificationListenerService : NotificationListenerService() {
             return
         }
 
-        val replyAction = extractReplyAction(notification) ?: return
+        val appContainer = container ?: return
+        val extras = notification.extras
+        val rawTitle = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
+        val rawText = extras?.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim()
+            .orEmpty()
+            .ifEmpty { extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty() }
+        val rawConversationTitle =
+            extras?.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()?.trim().orEmpty()
+
+        val callKind = appContainer.ruleMatcherEngine.classifyCallNotification(
+            category = notification.category,
+            title = rawTitle,
+            text = rawText
+        )
+
+        if (callKind == CallNotificationKind.ACTIVE_OR_INCOMING_CALL) {
+            return
+        }
+
+        val replyAction = extractReplyAction(notification)
+
+        if (callKind == CallNotificationKind.MISSED_CALL) {
+            val sender = cleanSenderTitle(
+                appContainer.ruleMatcherEngine.extractMissedCallSender(
+                    title = rawTitle,
+                    text = rawText,
+                    conversationTitle = rawConversationTitle
+                )
+            )
+            if (sender.isBlank()) return
+            val summary = rawText.ifBlank { rawTitle.ifBlank { "Llamada perdida de WhatsApp" } }
+            serviceScope.launch {
+                processMissedCall(
+                    appContainer = appContainer,
+                    packageName = packageName,
+                    sender = sender,
+                    callSummary = summary,
+                    timestamp = sbn.postTime,
+                    directReplyAction = replyAction
+                )
+            }
+            return
+        }
+
+        if (replyAction == null) return
         val extracted = extractIncomingMessage(notification, sbn.postTime) ?: return
 
         if (extracted.messageTimestamp > 0L && extracted.messageTimestamp < serviceStartTimeMs) {
             return
         }
 
-        val appContainer = container ?: return
+        // Cache valid RemoteInput action for individual contacts (Level 2 missed-call support)
+        if (!extracted.isGroup) {
+            val contactKey = appContainer.ruleMatcherEngine.normalize(extracted.sender)
+            if (contactKey.isNotEmpty()) {
+                cacheReplyAction(contactKey, packageName, replyAction)
+            }
+        }
+
         serviceScope.launch {
             processIncomingMessage(
                 appContainer = appContainer,
@@ -101,12 +169,145 @@ class WhatsAppNotificationListenerService : NotificationListenerService() {
         super.onDestroy()
     }
 
+    private fun cacheReplyAction(
+        senderKey: String,
+        packageName: String,
+        replyAction: ReplyAction
+    ) {
+        if (cachedReplyActions.size >= MAX_CACHED_ACTIONS) {
+            val oldestKey = cachedReplyActions.entries.minByOrNull { it.value.cachedAtMs }?.key
+            if (oldestKey != null) {
+                cachedReplyActions.remove(oldestKey)
+            }
+        }
+        cachedReplyActions[senderKey] = CachedReplyAction(
+            action = replyAction,
+            packageName = packageName,
+            cachedAtMs = System.currentTimeMillis()
+        )
+    }
+
+    private suspend fun processMissedCall(
+        appContainer: AppContainer,
+        packageName: String,
+        sender: String,
+        callSummary: String,
+        timestamp: Long,
+        directReplyAction: ReplyAction?
+    ) {
+        if (IntegrityChecker.isTampered(applicationContext)) return
+
+        val settings = appContainer.settingsRepository.getSettings()
+        if (!settings.masterEnabled) return
+        if (!settings.isPackageAllowed(packageName)) return
+
+        val engine = appContainer.ruleMatcherEngine
+        val now = LocalDateTime.now()
+        if (!engine.isWithinSchedule(
+                now = now.toLocalTime(),
+                startMinutes = settings.scheduleStartMinutes,
+                endMinutes = settings.scheduleEndMinutes,
+                scheduleEnabled = settings.scheduleEnabled
+            )
+        ) {
+            return
+        }
+
+        if (engine.isContactBlocked(
+                senderName = sender,
+                contactsCsv = settings.excludedContactsCsv,
+                useWhitelistMode = settings.useWhitelistMode
+            )
+        ) {
+            return
+        }
+
+        val senderKey = engine.normalize(sender).ifEmpty { sender.lowercase() }
+        val guard = appContainer.antiSpamGuard
+        if (guard.isDuplicateOrMarkSeen(
+                packageName = packageName,
+                senderKey = senderKey,
+                messageText = "missed_call:${engine.normalize(callSummary)}",
+                messageTimestamp = timestamp
+            )
+        ) {
+            return
+        }
+
+        if (guard.isInCooldown(senderKey, settings.cooldownMinutes)) {
+            return
+        }
+
+        val activeRules = appContainer.agentRepository.getActiveRules()
+        val match = engine.findMissedCallMatch(
+            senderName = sender,
+            rules = activeRules,
+            now = now
+        ) ?: return
+
+        val delaySeconds = settings.replyDelaySeconds
+        if (delaySeconds > 0) {
+            delay(delaySeconds * 1000L)
+        }
+
+        val latestSettings = appContainer.settingsRepository.getSettings()
+        if (!latestSettings.masterEnabled || IntegrityChecker.isTampered(applicationContext)) return
+        if (guard.isInCooldown(senderKey, latestSettings.cooldownMinutes)) return
+
+        // Level 1: Direct RemoteInput attached to the missed call notification
+        var sentAutomatically = false
+        if (directReplyAction != null) {
+            sentAutomatically = sendNativeReply(directReplyAction, match.renderedReply)
+        }
+
+        // Level 2: Cached RemoteInput from the contact's latest normal WhatsApp message
+        if (!sentAutomatically) {
+            val cached = cachedReplyActions[senderKey]
+            if (cached != null) {
+                sentAutomatically = sendNativeReply(cached.action, match.renderedReply)
+                if (!sentAutomatically) {
+                    cachedReplyActions.remove(senderKey)
+                }
+            }
+        }
+
+        val normalizedReply = engine.normalize(match.renderedReply)
+        if (sentAutomatically) {
+            guard.recordReplySent(senderKey, normalizedReply)
+            appContainer.agentRepository.recordReply(
+                packageName = packageName,
+                sender = sender,
+                receivedMessage = "[Llamada perdida] $callSummary",
+                matchedRuleName = match.rule.name,
+                sentReply = match.renderedReply
+            )
+        } else {
+            // Level 3: 1-tap fallback notification + log so the missed call is never lost
+            guard.recordReplySent(senderKey, normalizedReply)
+            appContainer.agentRepository.recordReply(
+                packageName = packageName,
+                sender = sender,
+                receivedMessage = "[Llamada perdida] $callSummary",
+                matchedRuleName = "${match.rule.name} (Respaldo 1 toque)",
+                sentReply = match.renderedReply
+            )
+            postMissedCallFallbackNotification(
+                packageName = packageName,
+                sender = sender,
+                firstName = engine.extractFirstName(sender),
+                replyText = match.renderedReply
+            )
+        }
+    }
+
     private suspend fun processIncomingMessage(
         appContainer: AppContainer,
         packageName: String,
         extracted: ExtractedNotificationMessage,
         replyAction: ReplyAction
     ) {
+        if (IntegrityChecker.isTampered(applicationContext)) return
+
         val settings = appContainer.settingsRepository.getSettings()
         if (!settings.masterEnabled) return
         if (!settings.isPackageAllowed(packageName)) return
@@ -173,7 +374,7 @@ class WhatsAppNotificationListenerService : NotificationListenerService() {
         }
 
         val latestSettings = appContainer.settingsRepository.getSettings()
-        if (!latestSettings.masterEnabled) return
+        if (!latestSettings.masterEnabled || IntegrityChecker.isTampered(applicationContext)) return
         if (guard.isInCooldown(senderKey, latestSettings.cooldownMinutes)) return
 
         val sent = sendNativeReply(replyAction, match.renderedReply)
@@ -190,6 +391,70 @@ class WhatsAppNotificationListenerService : NotificationListenerService() {
                 sentReply = match.renderedReply
             )
         }
+    }
+
+    private fun ensureMissedCallFallbackChannel() {
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        if (manager.getNotificationChannel(MISSED_CALL_CHANNEL_ID) == null) {
+            val channel = NotificationChannel(
+                MISSED_CALL_CHANNEL_ID,
+                getString(R.string.missed_call_channel_name),
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = getString(R.string.missed_call_channel_description)
+            }
+            manager.createNotificationChannel(channel)
+        }
+    }
+
+    private fun postMissedCallFallbackNotification(
+        packageName: String,
+        sender: String,
+        firstName: String,
+        replyText: String
+    ) {
+        if (!PermissionHelper.hasPostNotificationsPermission(applicationContext)) return
+        ensureMissedCallFallbackChannel()
+
+        val encodedText = Uri.encode(replyText)
+        val digitsOnly = sender.filter { it.isDigit() }
+        val openWhatsAppIntent = if (digitsOnly.length >= 10) {
+            Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse("https://wa.me/$digitsOnly?text=$encodedText")
+            ).apply {
+                setPackage(packageName)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        } else {
+            Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                setPackage(packageName)
+                putExtra(Intent.EXTRA_TEXT, replyText)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+
+        val notificationId = MISSED_CALL_NOTIFICATION_BASE_ID + (sender.hashCode() and 0x3FF)
+        val pendingIntent = PendingIntent.getActivity(
+            applicationContext,
+            notificationId,
+            openWhatsAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(applicationContext, MISSED_CALL_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("Llamada perdida de $firstName — Toca para enviar respuesta rapida")
+            .setContentText(replyText)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(replyText))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        runCatching { manager?.notify(notificationId, notification) }
     }
 
     private fun extractIncomingMessage(
@@ -337,6 +602,12 @@ class WhatsAppNotificationListenerService : NotificationListenerService() {
         }.getOrDefault(false)
     }
 
+    private data class CachedReplyAction(
+        val action: ReplyAction,
+        val packageName: String,
+        val cachedAtMs: Long
+    )
+
     private data class ExtractedNotificationMessage(
         val sender: String,
         val messageText: String,
@@ -363,6 +634,9 @@ class WhatsAppNotificationListenerService : NotificationListenerService() {
 
     companion object {
         private const val TAG = "WhatsAutoListener"
+        private const val MISSED_CALL_CHANNEL_ID = "mc_missed_call_fallback_channel"
+        private const val MISSED_CALL_NOTIFICATION_BASE_ID = 5200
+        private const val MAX_CACHED_ACTIONS = 100
         private val GROUP_COUNT_PATTERN = Regex("\\(\\d+\\s+mensajes?\\)|\\(\\d+\\s+messages?\\)", RegexOption.IGNORE_CASE)
         private val UNREAD_COUNT_SUFFIX_PATTERN = Regex("\\s*\\(\\d+\\s+(mensajes?|messages?)\\)\\s*$", RegexOption.IGNORE_CASE)
     }
