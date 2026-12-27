@@ -87,6 +87,12 @@ class MainViewModel(
     private val _debugSimulateTamper = MutableStateFlow(false)
     val debugSimulateTamper: StateFlow<Boolean> = _debugSimulateTamper.asStateFlow()
 
+    val listenerConnected: StateFlow<Boolean> =
+        com.whatsauto.agent.service.WhatsAppNotificationListenerService.isConnected
+
+    val lastDiagnostic: StateFlow<String> =
+        com.whatsauto.agent.service.WhatsAppNotificationListenerService.lastDiagnostic
+
     init {
         viewModelScope.launch {
             container.agentRepository.ensureDefaultRulesSeeded()
@@ -95,6 +101,27 @@ class MainViewModel(
 
     fun refreshPermissions(context: Context) {
         _permissionStatus.value = PermissionHelper.checkAll(context)
+    }
+
+    fun onAppResumed(context: Context) {
+        refreshPermissions(context)
+        viewModelScope.launch {
+            val currentSettings = container.settingsRepository.getSettings()
+            com.whatsauto.agent.service.ServiceHealthManager.ensureAgentRunning(
+                context = context,
+                masterEnabled = currentSettings.masterEnabled
+            )
+        }
+    }
+
+    fun reconnectListener(context: Context) {
+        com.whatsauto.agent.service.ServiceHealthManager.forceRebindListener(context)
+        viewModelScope.launch {
+            val currentSettings = container.settingsRepository.getSettings()
+            if (currentSettings.masterEnabled) {
+                AgentForegroundService.start(context.applicationContext)
+            }
+        }
     }
 
     fun setDebugSimulateTamper(enabled: Boolean) {
@@ -144,11 +171,10 @@ class MainViewModel(
     fun setMasterEnabled(context: Context, enabled: Boolean) {
         viewModelScope.launch {
             container.settingsRepository.setMasterEnabled(enabled)
-            if (enabled) {
-                AgentForegroundService.start(context.applicationContext)
-            } else {
-                AgentForegroundService.stop(context.applicationContext)
-            }
+            com.whatsauto.agent.service.ServiceHealthManager.ensureAgentRunning(
+                context = context,
+                masterEnabled = enabled
+            )
         }
     }
 

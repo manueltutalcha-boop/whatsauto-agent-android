@@ -12,21 +12,35 @@ class BootCompletedReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return
-        if (action != Intent.ACTION_BOOT_COMPLETED && action != Intent.ACTION_MY_PACKAGE_REPLACED) {
+        if (action !in SUPPORTED_ACTIONS) {
             return
         }
 
+        val appContext = context.applicationContext
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val app = context.applicationContext as? WhatsAutoApplication
+                // Always ask Android to rebind the NotificationListenerService after reboot/update
+                ServiceHealthManager.requestListenerRebind(appContext)
+
+                val app = appContext as? WhatsAutoApplication
                 val settings = app?.container?.settingsRepository?.getSettings()
                 if (settings?.masterEnabled == true) {
-                    AgentForegroundService.start(context.applicationContext)
+                    ServiceHealthManager.ensureAgentRunning(appContext, masterEnabled = true)
                 }
             } finally {
                 pendingResult.finish()
             }
         }
+    }
+
+    companion object {
+        private val SUPPORTED_ACTIONS = setOf(
+            Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_USER_UNLOCKED,
+            Intent.ACTION_MY_PACKAGE_REPLACED,
+            "android.intent.action.QUICKBOOT_POWERON",
+            "com.htc.intent.action.QUICKBOOT_POWERON"
+        )
     }
 }

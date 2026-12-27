@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.RemoteInput as PlatformRemoteInput
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -26,6 +27,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.time.LocalDateTime
 import java.util.concurrent.ConcurrentHashMap
@@ -34,9 +38,6 @@ class WhatsAppNotificationListenerService : NotificationListenerService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    @Volatile
-    private var serviceStartTimeMs: Long = System.currentTimeMillis()
-
     private val cachedReplyActions = ConcurrentHashMap<String, CachedReplyAction>()
 
     private val container: AppContainer?
@@ -44,14 +45,19 @@ class WhatsAppNotificationListenerService : NotificationListenerService() {
 
     override fun onCreate() {
         super.onCreate()
-        serviceStartTimeMs = System.currentTimeMillis()
         ensureMissedCallFallbackChannel()
     }
 
     override fun onListenerConnected() {
         super.onListenerConnected()
-        serviceStartTimeMs = System.currentTimeMillis()
+        _isConnected.value = true
+        _lastDiagnostic.value = "Servicio conectado y escuchando"
         val appContainer = container ?: return
+
+        // Pre-mark already existing WhatsApp notifications in the shade so we never re-reply
+        // to old unread messages while still accepting brand-new messages immediately.
+        markActiveNotificationsAsSeen(appContainer)
+
         serviceScope.launch {
             appContainer.agentRepository.ensureDefaultRulesSeeded()
             val since24h = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
@@ -69,6 +75,17 @@ class WhatsAppNotificationListenerService : NotificationListenerService() {
         }
     }
 
+    override fun onListenerDisconnected() {
+        super.onListenerDisconnected()
+        _isConnected.value = false
+        _lastDiagnostic.value = "Servicio desconectado, solicitando reconexion..."
+        runCatching {
+            requestRebind(ComponentName(this, WhatsAppNotificationListenerService::class.java))
+        }.onFailure { err ->
+            Log.w(TAG, "No se pudo solicitar requestRebind al desconectar: ${err.message}")
+        }
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (sbn == null) return
         val packageName = sbn.packageName ?: return
@@ -78,7 +95,10 @@ class WhatsAppNotificationListenerService : NotificationListenerService() {
             return
         }
 
+        _isConnected.value = true
+
         if (IntegrityChecker.isTampered(applicationContext)) {
+            _lastDiagnostic.value = "Bloqueado: integridad alterada"
             Log.w(TAG, "Motor desactivado por deteccion de integridad alterada.")
             return
         }
@@ -91,7 +111,8 @@ class WhatsAppNotificationListenerService : NotificationListenerService() {
             return
         }
 
-        if (sbn.postTime < serviceStartTimeMs) {
+        val nowMs = System.currentTimeMillis()
+        if (isNotificationTooOld(sbn.postTime, nowMs)) {
             return
         }
 
@@ -142,7 +163,7 @@ class WhatsAppNotificationListenerService : NotificationListenerService() {
         if (replyAction == null) return
         val extracted = extractIncomingMessage(notification, sbn.postTime) ?: return
 
-        if (extracted.messageTimestamp > 0L && extracted.messageTimestamp < serviceStartTimeMs) {
+        if (isNotificationTooOld(extracted.messageTimestamp, nowMs)) {
             return
         }
 
@@ -165,8 +186,33 @@ class WhatsAppNotificationListenerService : NotificationListenerService() {
     }
 
     override fun onDestroy() {
+        _isConnected.value = false
         serviceScope.cancel()
         super.onDestroy()
+    }
+
+    private fun markActiveNotificationsAsSeen(appContainer: AppContainer) {
+        val currentActive = runCatching { activeNotifications }.getOrNull() ?: return
+        val engine = appContainer.ruleMatcherEngine
+        val guard = appContainer.antiSpamGuard
+        for (sbn in currentActive) {
+            val pkg = sbn.packageName ?: continue
+            if (pkg != AgentSettings.WHATSAPP_PACKAGE && pkg != AgentSettings.WHATSAPP_BUSINESS_PACKAGE) {
+                continue
+            }
+            val notification = sbn.notification ?: continue
+            val extracted = extractIncomingMessage(notification, sbn.postTime) ?: continue
+            val senderKey = engine.normalize(extracted.sender).ifEmpty { extracted.sender.lowercase() }
+            val normalizedText = engine.normalize(extracted.messageText)
+            if (normalizedText.isNotEmpty()) {
+                guard.isDuplicateOrMarkSeen(
+                    packageName = pkg,
+                    senderKey = senderKey,
+                    messageText = normalizedText,
+                    messageTimestamp = extracted.messageTimestamp
+                )
+            }
+        }
     }
 
     private fun cacheReplyAction(
@@ -210,6 +256,7 @@ class WhatsAppNotificationListenerService : NotificationListenerService() {
                 scheduleEnabled = settings.scheduleEnabled
             )
         ) {
+            _lastDiagnostic.value = "Omitido: fuera de horario"
             return
         }
 
@@ -219,6 +266,7 @@ class WhatsAppNotificationListenerService : NotificationListenerService() {
                 useWhitelistMode = settings.useWhitelistMode
             )
         ) {
+            _lastDiagnostic.value = "Omitido: contacto filtrado ($sender)"
             return
         }
 
@@ -235,6 +283,7 @@ class WhatsAppNotificationListenerService : NotificationListenerService() {
         }
 
         if (guard.isInCooldown(senderKey, settings.cooldownMinutes)) {
+            _lastDiagnostic.value = "Omitido: cooldown activo ($sender)"
             return
         }
 
@@ -254,13 +303,11 @@ class WhatsAppNotificationListenerService : NotificationListenerService() {
         if (!latestSettings.masterEnabled || IntegrityChecker.isTampered(applicationContext)) return
         if (guard.isInCooldown(senderKey, latestSettings.cooldownMinutes)) return
 
-        // Level 1: Direct RemoteInput attached to the missed call notification
         var sentAutomatically = false
         if (directReplyAction != null) {
             sentAutomatically = sendNativeReply(directReplyAction, match.renderedReply)
         }
 
-        // Level 2: Cached RemoteInput from the contact's latest normal WhatsApp message
         if (!sentAutomatically) {
             val cached = cachedReplyActions[senderKey]
             if (cached != null) {
@@ -281,8 +328,8 @@ class WhatsAppNotificationListenerService : NotificationListenerService() {
                 matchedRuleName = match.rule.name,
                 sentReply = match.renderedReply
             )
+            _lastDiagnostic.value = "Respondio llamada perdida de $sender"
         } else {
-            // Level 3: 1-tap fallback notification + log so the missed call is never lost
             guard.recordReplySent(senderKey, normalizedReply)
             appContainer.agentRepository.recordReply(
                 packageName = packageName,
@@ -297,6 +344,7 @@ class WhatsAppNotificationListenerService : NotificationListenerService() {
                 firstName = engine.extractFirstName(sender),
                 replyText = match.renderedReply
             )
+            _lastDiagnostic.value = "Respaldo 1-toque creado para llamada de $sender"
         }
     }
 
@@ -321,10 +369,12 @@ class WhatsAppNotificationListenerService : NotificationListenerService() {
                 scheduleEnabled = settings.scheduleEnabled
             )
         ) {
+            _lastDiagnostic.value = "Omitido: fuera de horario"
             return
         }
 
         if (extracted.isGroup && settings.ignoreGroups) {
+            _lastDiagnostic.value = "Omitido: chat grupal (${extracted.sender})"
             return
         }
 
@@ -334,6 +384,7 @@ class WhatsAppNotificationListenerService : NotificationListenerService() {
                 useWhitelistMode = settings.useWhitelistMode
             )
         ) {
+            _lastDiagnostic.value = "Omitido: contacto filtrado (${extracted.sender})"
             return
         }
 
@@ -357,6 +408,7 @@ class WhatsAppNotificationListenerService : NotificationListenerService() {
         }
 
         if (guard.isInCooldown(senderKey, settings.cooldownMinutes)) {
+            _lastDiagnostic.value = "Omitido: cooldown activo (${extracted.sender})"
             return
         }
 
@@ -366,7 +418,11 @@ class WhatsAppNotificationListenerService : NotificationListenerService() {
             senderName = extracted.sender,
             rules = activeRules,
             now = now
-        ) ?: return
+        )
+        if (match == null) {
+            _lastDiagnostic.value = "Sin regla coincidente para ${extracted.sender}"
+            return
+        }
 
         val delaySeconds = settings.replyDelaySeconds
         if (delaySeconds > 0) {
@@ -390,6 +446,9 @@ class WhatsAppNotificationListenerService : NotificationListenerService() {
                 matchedRuleName = match.rule.name,
                 sentReply = match.renderedReply
             )
+            _lastDiagnostic.value = "Respondio a ${extracted.sender} (${match.rule.name})"
+        } else {
+            _lastDiagnostic.value = "Fallo envio RemoteInput para ${extracted.sender}"
         }
     }
 
@@ -469,32 +528,36 @@ class WhatsAppNotificationListenerService : NotificationListenerService() {
 
         val messagingStyle = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification)
         if (messagingStyle != null) {
-            val localUserName = messagingStyle.user.name?.toString()?.trim()
-            val localUserKey = messagingStyle.user.key
-            val incomingMessages = messagingStyle.messages.filter { msg ->
-                val textValid = !msg.text.isNullOrBlank()
-                val senderPerson = msg.person
-                val isSelf = senderPerson != null && (
+            val allMessages = messagingStyle.messages.filter { !it.text.isNullOrBlank() }
+            val latest = allMessages.lastOrNull()
+            if (latest != null) {
+                val localUserName = messagingStyle.user.name?.toString()?.trim()
+                val localUserKey = messagingStyle.user.key
+                val senderPerson = latest.person
+                val isLatestFromSelf = senderPerson == null || (
                     (!localUserKey.isNullOrBlank() && senderPerson.key == localUserKey) ||
                         (!localUserName.isNullOrBlank() && senderPerson.name?.toString()?.trim() == localUserName)
                     )
-                textValid && !isSelf
-            }
+                // If the most recent message in the notification thread is our own reply, do not re-trigger.
+                if (isLatestFromSelf) {
+                    return null
+                }
 
-            val latest = incomingMessages.lastOrNull()
-            if (latest != null) {
                 val text = latest.text?.toString()?.trim().orEmpty()
-                val personName = latest.person?.name?.toString()?.trim().orEmpty()
+                val personName = senderPerson.name?.toString()?.trim().orEmpty()
                 val conversationTitle = messagingStyle.conversationTitle?.toString()?.trim()
                     .orEmpty()
                     .ifEmpty { extraConversationTitle }
-                val isGroup = extraIsGroup ||
-                    messagingStyle.isGroupConversation ||
-                    (conversationTitle.isNotEmpty() && personName.isNotEmpty() && conversationTitle != personName) ||
-                    looksLikeGroupTitle(extraTitle)
+                val isGroup = detectGroupConversation(
+                    extraIsGroup = extraIsGroup,
+                    messagingStyleIsGroup = messagingStyle.isGroupConversation,
+                    conversationTitle = conversationTitle,
+                    personName = personName,
+                    extraTitle = extraTitle
+                )
                 val sender = personName
                     .ifEmpty { cleanSenderTitle(extraTitle) }
-                    .ifEmpty { conversationTitle }
+                    .ifEmpty { cleanSenderTitle(conversationTitle) }
 
                 if (sender.isNotBlank() && text.isNotBlank()) {
                     return ExtractedNotificationMessage(
@@ -507,15 +570,21 @@ class WhatsAppNotificationListenerService : NotificationListenerService() {
             }
         }
 
+        val textLines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
         val rawText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim()
             .orEmpty()
             .ifEmpty { extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty() }
+            .ifEmpty { textLines?.lastOrNull()?.toString()?.trim().orEmpty() }
 
         if (rawText.isBlank()) return null
 
-        val isGroup = extraIsGroup ||
-            (extraConversationTitle.isNotEmpty() && extraConversationTitle != extraTitle) ||
-            looksLikeGroupTitle(extraTitle)
+        val isGroup = detectGroupConversation(
+            extraIsGroup = extraIsGroup,
+            messagingStyleIsGroup = false,
+            conversationTitle = extraConversationTitle,
+            personName = "",
+            extraTitle = extraTitle
+        )
 
         val sender = cleanSenderTitle(extraTitle.ifEmpty { extraConversationTitle })
         if (sender.isBlank()) return null
@@ -526,16 +595,6 @@ class WhatsAppNotificationListenerService : NotificationListenerService() {
             messageTimestamp = fallbackTimestamp,
             isGroup = isGroup
         )
-    }
-
-    private fun looksLikeGroupTitle(title: String): Boolean {
-        if (title.isBlank()) return false
-        return title.contains(": ") || GROUP_COUNT_PATTERN.containsMatchIn(title)
-    }
-
-    private fun cleanSenderTitle(rawTitle: String): String {
-        val withoutCount = rawTitle.replace(UNREAD_COUNT_SUFFIX_PATTERN, "").trim()
-        return withoutCount.substringBefore(":").trim()
     }
 
     private fun extractReplyAction(notification: Notification): ReplyAction? {
@@ -573,7 +632,9 @@ class WhatsAppNotificationListenerService : NotificationListenerService() {
 
     private fun sendNativeReply(replyAction: ReplyAction, replyText: String): Boolean {
         return runCatching {
-            val replyIntent = Intent()
+            val replyIntent = Intent().apply {
+                addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+            }
             val resultsBundle = Bundle().apply {
                 putCharSequence(replyAction.primaryResultKey, replyText)
             }
@@ -637,7 +698,55 @@ class WhatsAppNotificationListenerService : NotificationListenerService() {
         private const val MISSED_CALL_CHANNEL_ID = "mc_missed_call_fallback_channel"
         private const val MISSED_CALL_NOTIFICATION_BASE_ID = 5200
         private const val MAX_CACHED_ACTIONS = 100
-        private val GROUP_COUNT_PATTERN = Regex("\\(\\d+\\s+mensajes?\\)|\\(\\d+\\s+messages?\\)", RegexOption.IGNORE_CASE)
-        private val UNREAD_COUNT_SUFFIX_PATTERN = Regex("\\s*\\(\\d+\\s+(mensajes?|messages?)\\)\\s*$", RegexOption.IGNORE_CASE)
+        private const val STALE_NOTIFICATION_MAX_AGE_MS = 5 * 60 * 1000L
+
+        private val UNREAD_COUNT_SUFFIX_PATTERN =
+            Regex("\\s*\\(\\d+\\s+(mensajes?|messages?)\\)\\s*$", RegexOption.IGNORE_CASE)
+
+        private val _isConnected = MutableStateFlow(false)
+        val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
+
+        private val _lastDiagnostic = MutableStateFlow("Esperando conexion del sistema")
+        val lastDiagnostic: StateFlow<String> = _lastDiagnostic.asStateFlow()
+
+        internal fun stripUnreadCount(raw: String): String =
+            raw.replace(UNREAD_COUNT_SUFFIX_PATTERN, "").trim()
+
+        internal fun cleanSenderTitle(rawTitle: String): String {
+            val withoutCount = stripUnreadCount(rawTitle)
+            return withoutCount.substringBefore(":").trim()
+        }
+
+        internal fun detectGroupConversation(
+            extraIsGroup: Boolean,
+            messagingStyleIsGroup: Boolean,
+            conversationTitle: String,
+            personName: String,
+            extraTitle: String
+        ): Boolean {
+            if (extraIsGroup || messagingStyleIsGroup) return true
+
+            val cleanedConversation = stripUnreadCount(conversationTitle)
+            val cleanedPerson = stripUnreadCount(personName)
+            val cleanedTitle = stripUnreadCount(extraTitle)
+
+            if (cleanedConversation.isNotEmpty() && cleanedPerson.isNotEmpty()) {
+                return !cleanedConversation.equals(cleanedPerson, ignoreCase = true)
+            }
+
+            if (cleanedConversation.isNotEmpty() && cleanedTitle.isNotEmpty() &&
+                !cleanedConversation.equals(cleanedTitle, ignoreCase = true)
+            ) {
+                return true
+            }
+
+            // Fallback heuristic only when title has "Group: Sender" separator (NOT "(2 mensajes)")
+            return cleanedTitle.contains(": ")
+        }
+
+        internal fun isNotificationTooOld(timestampMs: Long, nowMs: Long): Boolean {
+            if (timestampMs <= 0L) return false
+            return (nowMs - timestampMs) > STALE_NOTIFICATION_MAX_AGE_MS
+        }
     }
 }

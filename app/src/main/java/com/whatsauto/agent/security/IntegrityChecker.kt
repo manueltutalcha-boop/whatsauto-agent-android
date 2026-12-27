@@ -22,7 +22,12 @@ object IntegrityChecker {
     private const val TAG = "MC_SECURITY"
     private val packageSegmentRegex = Regex("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*){2,}$")
 
+    @Volatile
+    private var cachedValidReport: IntegrityReport? = null
+
     fun evaluate(context: Context): IntegrityReport {
+        cachedValidReport?.let { return it }
+
         val reasons = mutableListOf<String>()
 
         val actualPackage = context.packageName
@@ -38,9 +43,10 @@ object IntegrityChecker {
             reasons.add("Entorno clonado o espacio virtual detectado")
         }
 
-        val currentSha256 = getSigningCertSha256(context)
-        if (BuildConfig.DEBUG && currentSha256 != null) {
-            Log.i(TAG, "Cert SHA-256 actual: $currentSha256")
+        val allCertSha256 = getSigningCertSha256List(context)
+        val primarySha256 = allCertSha256.firstOrNull()
+        if (BuildConfig.DEBUG && primarySha256 != null) {
+            Log.i(TAG, "Cert SHA-256 actual: $primarySha256")
         }
 
         val vaultSha256 = normalizeSha256(SecurityVault.expectedCertSha256())
@@ -49,7 +55,7 @@ object IntegrityChecker {
             !vaultSha256.startsWith("PLACEHOLDER")
 
         val signatureValid = if (shouldEnforceSig) {
-            currentSha256 != null && normalizeSha256(currentSha256) == vaultSha256
+            allCertSha256.any { normalizeSha256(it) == vaultSha256 }
         } else {
             true
         }
@@ -58,14 +64,19 @@ object IntegrityChecker {
         }
 
         val tampered = !packageValid || clonerDetected || !signatureValid
-        return IntegrityReport(
+        val report = IntegrityReport(
             isTampered = tampered,
             signatureValid = signatureValid,
             packageValid = packageValid,
             clonerDetected = clonerDetected,
-            currentCertSha256 = currentSha256,
+            currentCertSha256 = primarySha256,
             reasons = reasons
         )
+
+        if (!tampered && primarySha256 != null) {
+            cachedValidReport = report
+        }
+        return report
     }
 
     fun isTampered(context: Context): Boolean = evaluate(context).isTampered
@@ -95,21 +106,20 @@ object IntegrityChecker {
     internal fun normalizeSha256(raw: String): String =
         raw.replace(":", "").replace(" ", "").trim().uppercase(Locale.ROOT)
 
-    private fun getSigningCertSha256(context: Context): String? {
+    private fun getSigningCertSha256List(context: Context): List<String> {
         return runCatching {
             val pm = context.packageManager
-            val certBytes: ByteArray? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val certByteArrays: List<ByteArray> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 val info = pm.getPackageInfo(
                     context.packageName,
                     PackageManager.GET_SIGNING_CERTIFICATES
                 )
                 val signingInfo = info.signingInfo
-                val signatures = if (signingInfo?.hasMultipleSigners() == true) {
-                    signingInfo.apkContentsSigners
-                } else {
-                    signingInfo?.signingCertificateHistory ?: signingInfo?.apkContentsSigners
+                val signers = buildList {
+                    signingInfo?.apkContentsSigners?.let { addAll(it) }
+                    signingInfo?.signingCertificateHistory?.let { addAll(it) }
                 }
-                signatures?.firstOrNull()?.toByteArray()
+                signers.map { it.toByteArray() }
             } else {
                 @Suppress("DEPRECATION")
                 val info = pm.getPackageInfo(
@@ -117,13 +127,13 @@ object IntegrityChecker {
                     PackageManager.GET_SIGNATURES
                 )
                 @Suppress("DEPRECATION")
-                info.signatures?.firstOrNull()?.toByteArray()
+                info.signatures?.map { it.toByteArray() }.orEmpty()
             }
 
-            certBytes?.let { bytes ->
+            certByteArrays.map { bytes ->
                 val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
                 digest.joinToString(":") { "%02X".format(it) }
-            }
-        }.getOrNull()
+            }.distinct()
+        }.getOrDefault(emptyList())
     }
 }

@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
@@ -68,11 +69,14 @@ import com.whatsauto.agent.util.PermissionStatus
 fun DashboardScreen(
     settings: AgentSettings,
     permissionStatus: PermissionStatus,
+    listenerConnected: Boolean,
+    lastDiagnostic: String,
     todayRepliesCount: Int,
     totalRepliesCount: Int,
     activeRulesCount: Int,
     onToggleMaster: (Boolean) -> Unit,
     onRefreshPermissions: () -> Unit,
+    onReconnectListener: () -> Unit,
     onOpenAbout: () -> Unit
 ) {
     val context = LocalContext.current
@@ -85,7 +89,10 @@ fun DashboardScreen(
         onRefreshPermissions()
     }
 
-    val isFullyOperational = settings.masterEnabled && permissionStatus.notificationListenerGranted
+    val needsReconnect = permissionStatus.notificationListenerGranted && !listenerConnected
+    val isFullyOperational = settings.masterEnabled &&
+        permissionStatus.notificationListenerGranted &&
+        listenerConnected
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -171,8 +178,11 @@ fun DashboardScreen(
                             )
                             StatusPill(
                                 text = when {
-                                    isFullyOperational -> "Escuchando en segundo plano"
-                                    settings.masterEnabled -> "Falta permiso de notificaciones"
+                                    isFullyOperational -> "Conectado y escuchando"
+                                    settings.masterEnabled && !permissionStatus.notificationListenerGranted ->
+                                        "Falta permiso de notificaciones"
+                                    settings.masterEnabled && needsReconnect ->
+                                        "Servicio desconectado (toca Reconectar)"
                                     else -> "Sin responder automaticamente"
                                 },
                                 textColor = when {
@@ -200,6 +210,31 @@ fun DashboardScreen(
                             uncheckedBorderColor = BorderSubtle
                         )
                     )
+                }
+
+                if (needsReconnect) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Button(
+                        onClick = onReconnectListener,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = AccentAmber,
+                            contentColor = BackgroundDark
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Reconectar servicio de notificaciones",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = BackgroundDark
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(18.dp))
@@ -246,6 +281,15 @@ fun DashboardScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
+
+                if (lastDiagnostic.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Estado motor: $lastDiagnostic",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isFullyOperational) AccentEmerald else TextSecondary
+                    )
+                }
             }
         }
 

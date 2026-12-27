@@ -50,11 +50,13 @@ fun WhatsAutoApp(viewModel: MainViewModel) {
     val permissionStatus by viewModel.permissionStatus.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val debugSimulateTamper by viewModel.debugSimulateTamper.collectAsStateWithLifecycle()
+    val listenerConnected by viewModel.listenerConnected.collectAsStateWithLifecycle()
+    val lastDiagnostic by viewModel.lastDiagnostic.collectAsStateWithLifecycle()
 
     var showAboutDialog by remember { mutableStateOf(false) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        viewModel.refreshPermissions(context)
+        viewModel.onAppResumed(context)
     }
 
     Scaffold(
@@ -108,6 +110,8 @@ fun WhatsAutoApp(viewModel: MainViewModel) {
                 DashboardScreen(
                     settings = settings,
                     permissionStatus = permissionStatus,
+                    listenerConnected = listenerConnected,
+                    lastDiagnostic = lastDiagnostic,
                     todayRepliesCount = todayRepliesCount,
                     totalRepliesCount = totalRepliesCount,
                     activeRulesCount = rules.count { it.isEnabled },
@@ -115,7 +119,10 @@ fun WhatsAutoApp(viewModel: MainViewModel) {
                         viewModel.setMasterEnabled(context, enabled)
                     },
                     onRefreshPermissions = {
-                        viewModel.refreshPermissions(context)
+                        viewModel.onAppResumed(context)
+                    },
+                    onReconnectListener = {
+                        viewModel.reconnectListener(context)
                     },
                     onOpenAbout = { showAboutDialog = true }
                 )

@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -20,6 +21,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 class AgentForegroundService : Service() {
@@ -39,6 +43,7 @@ class AgentForegroundService : Service() {
                 serviceScope.launch {
                     val app = application as? WhatsAutoApplication
                     app?.container?.settingsRepository?.setMasterEnabled(false)
+                    _isRunning.value = false
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                 }
@@ -46,6 +51,7 @@ class AgentForegroundService : Service() {
             }
 
             ACTION_STOP -> {
+                _isRunning.value = false
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
@@ -53,22 +59,35 @@ class AgentForegroundService : Service() {
 
             else -> {
                 val notification = buildPersistentNotification()
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    ServiceCompat.startForeground(
-                        this,
-                        NOTIFICATION_ID,
-                        notification,
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-                    )
-                } else {
-                    startForeground(NOTIFICATION_ID, notification)
+                val started = runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        ServiceCompat.startForeground(
+                            this,
+                            NOTIFICATION_ID,
+                            notification,
+                            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                        )
+                    } else {
+                        startForeground(NOTIFICATION_ID, notification)
+                    }
+                    true
+                }.onFailure { err ->
+                    // Never crash the app process if Android 14/15 blocks background FGS start after reboot
+                    Log.w(TAG, "No se pudo iniciar FGS desde segundo plano: ${err.message}")
+                    stopSelf()
+                }.getOrDefault(false)
+
+                _isRunning.value = started
+                if (started) {
+                    ServiceHealthManager.requestListenerRebind(applicationContext)
                 }
-                return START_STICKY
+                return if (started) START_STICKY else START_NOT_STICKY
             }
         }
     }
 
     override fun onDestroy() {
+        _isRunning.value = false
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -128,11 +147,15 @@ class AgentForegroundService : Service() {
     }
 
     companion object {
+        private const val TAG = "AgentForegroundService"
         const val CHANNEL_ID = "whatsauto_agent_foreground_channel"
         const val NOTIFICATION_ID = 4101
         const val ACTION_START = "com.whatsauto.agent.action.START"
         const val ACTION_PAUSE = "com.whatsauto.agent.action.PAUSE"
         const val ACTION_STOP = "com.whatsauto.agent.action.STOP"
+
+        private val _isRunning = MutableStateFlow(false)
+        val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
 
         fun start(context: Context) {
             val intent = Intent(context, AgentForegroundService::class.java).apply {
@@ -140,6 +163,8 @@ class AgentForegroundService : Service() {
             }
             runCatching {
                 ContextCompat.startForegroundService(context, intent)
+            }.onFailure { err ->
+                Log.w(TAG, "startForegroundService bloqueado temporalmente: ${err.message}")
             }
         }
 
@@ -147,6 +172,7 @@ class AgentForegroundService : Service() {
             val intent = Intent(context, AgentForegroundService::class.java).apply {
                 action = ACTION_STOP
             }
+            _isRunning.value = false
             runCatching {
                 context.stopService(intent)
             }
