@@ -5,6 +5,7 @@ import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
@@ -34,6 +35,15 @@ interface ReplyRuleDao {
 
     @Delete
     suspend fun delete(rule: ReplyRuleEntity)
+
+    @Query("DELETE FROM reply_rules")
+    suspend fun deleteAll()
+
+    @Transaction
+    suspend fun replaceAll(rules: List<ReplyRuleEntity>) {
+        deleteAll()
+        insertAll(rules)
+    }
 
     @Query("UPDATE reply_rules SET isEnabled = :enabled WHERE id = :id")
     suspend fun setEnabled(id: Long, enabled: Boolean)

@@ -87,10 +87,10 @@ fun SimulatorScreen(
     )
 
     val quickExamples = listOf(
-        "Buenas, cuanto cuesta?",
-        "Cuanto vale el servicio?",
-        "Cual es su horario y ubicacion?",
-        "Es urgente, llamame por favor",
+        "olaaaaa wenos dias",
+        "oye cuamto es q bale ese servicio",
+        "cual es el presio y ubicasion",
+        "urgnte me puedes yamar",
         "Solo te escribia para saludar"
     )
 
@@ -282,14 +282,22 @@ fun SimulatorScreen(
 
                     Spacer(modifier = Modifier.height(8.dp))
 
+                    val matchDetailLabel = match.matchedDetail
+                        ?: match.matchedKeyword?.let { "\"$it\"" }
+                    if (!matchDetailLabel.isNullOrBlank()) {
+                        StatusPill(
+                            text = "Detectado: $matchDetailLabel",
+                            textColor = AccentAmber,
+                            backgroundColor = AccentAmberMuted
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+
                     val detailText = buildString {
                         if (evaluation.isMissedCallSimulation) {
                             append("Evento simulado: Llamada perdida de WhatsApp")
                         } else {
                             append("Texto normalizado: \"${match.normalizedIncoming}\"")
-                            match.matchedKeyword?.let {
-                                append("  •  Palabra detectada: \"$it\"")
-                            }
                         }
                     }
                     Text(

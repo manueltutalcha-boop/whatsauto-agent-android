@@ -270,4 +270,221 @@ class RuleMatcherEngineTest {
             engine.extractMissedCallSender("Missed video call from Sofia", "")
         )
     }
+
+    @Test
+    fun textNormalizer_collapsesStretchedLettersAndGeneratesSpanishPhonetics() {
+        assertEquals("hola", TextNormalizer.normalize("holaaaaa!!!"))
+        assertEquals("buenas", TextNormalizer.normalize("buenaaas"))
+        assertEquals("urgente", TextNormalizer.normalize("urgente!!!"))
+
+        assertEquals(TextNormalizer.toSpanishPhonetic("precio"), TextNormalizer.toSpanishPhonetic("presio"))
+        assertEquals(TextNormalizer.toSpanishPhonetic("hola"), TextNormalizer.toSpanishPhonetic("olaaaaa"))
+        assertEquals(TextNormalizer.toSpanishPhonetic("vale"), TextNormalizer.toSpanishPhonetic("bale"))
+        assertEquals(TextNormalizer.toSpanishPhonetic("computador"), TextNormalizer.toSpanishPhonetic("conputador"))
+        assertEquals(TextNormalizer.toSpanishPhonetic("ubicacion"), TextNormalizer.toSpanishPhonetic("ubicasion"))
+        assertEquals(TextNormalizer.toSpanishPhonetic("cotizacion"), TextNormalizer.toSpanishPhonetic("cotisasion"))
+        assertEquals(TextNormalizer.toSpanishPhonetic("televisor"), TextNormalizer.toSpanishPhonetic("telebisor"))
+        assertEquals(TextNormalizer.toSpanishPhonetic("llamar"), TextNormalizer.toSpanishPhonetic("yamar"))
+        // "ch" must not lose its 'h'
+        assertTrue(TextNormalizer.toSpanishPhonetic("chao").startsWith("ch"))
+    }
+
+    @Test
+    fun fuzzyMatcher_computesDamerauLevenshteinWithTranspositions() {
+        assertEquals(0, FuzzyMatcher.damerauLevenshteinDistance("precio", "precio"))
+        assertEquals(1, FuzzyMatcher.damerauLevenshteinDistance("preico", "precio"))
+        assertEquals(1, FuzzyMatcher.damerauLevenshteinDistance("urgnte", "urgente"))
+        assertEquals(1, FuzzyMatcher.damerauLevenshteinDistance("cuamto", "cuanto"))
+        assertEquals(2, FuzzyMatcher.damerauLevenshteinDistance("conputadr", "computador"))
+    }
+
+    @Test
+    fun findMatch_handlesStretchedAndColombianGreetingTypos() {
+        val rules = DefaultRulesProvider.defaultRules()
+
+        val result = engine.findMatch(
+            incomingMessage = "olaaaaa wenos dias",
+            senderName = "Daniela",
+            rules = rules,
+            now = fixedNow
+        )
+        assertNotNull(result)
+        assertEquals("Saludo", result!!.rule.name)
+        assertEquals("hola", result.matchedKeyword)
+        assertEquals("\"ola\" ≈ \"hola\"", result.matchedDetail)
+
+        val wenosOnlyRule = listOf(
+            ReplyRuleEntity(
+                id = 10,
+                name = "Buenos dias",
+                keywords = "buenos dias",
+                replyTemplate = "Buenos dias {nombre}",
+                matchType = MatchType.KEYWORDS_ANY,
+                priority = 1,
+                isEnabled = true
+            )
+        )
+        val wenosMatch = engine.findMatch(
+            incomingMessage = "olaaaaa wenos dias",
+            senderName = "Daniela",
+            rules = wenosOnlyRule,
+            now = fixedNow
+        )
+        assertNotNull(wenosMatch)
+        assertEquals("buenos dias", wenosMatch!!.matchedKeyword)
+        assertEquals("\"wenos\" + \"dias\" ≈ \"buenos dias\"", wenosMatch.matchedDetail)
+    }
+
+    @Test
+    fun findMatch_matchesSplitAndMisspelledMultiWordPhrase() {
+        val rules = DefaultRulesProvider.defaultRules()
+
+        val result = engine.findMatch(
+            incomingMessage = "oye cuamto es q bale ese servicio",
+            senderName = "Camilo",
+            rules = rules,
+            now = fixedNow
+        )
+
+        assertNotNull(result)
+        assertEquals("Precios / Costos", result!!.rule.name)
+        assertEquals("cuanto vale", result.matchedKeyword)
+        assertEquals("\"cuamto\" + \"bale\" ≈ \"cuanto vale\"", result.matchedDetail)
+    }
+
+    @Test
+    fun findMatch_matchesLongMisspelledKeywordInSentence() {
+        val rules = listOf(
+            ReplyRuleEntity(
+                id = 20,
+                name = "Soporte PC",
+                keywords = "computador, televisor",
+                replyTemplate = "Revisamos tu equipo, {nombre}.",
+                matchType = MatchType.KEYWORDS_ANY,
+                priority = 1,
+                isEnabled = true
+            )
+        )
+
+        val result = engine.findMatch(
+            incomingMessage = "nesesito areglar mi conputador q esta lento",
+            senderName = "Juan",
+            rules = rules,
+            now = fixedNow
+        )
+
+        assertNotNull(result)
+        assertEquals("Soporte PC", result!!.rule.name)
+        assertEquals("computador", result.matchedKeyword)
+        assertEquals("\"conputador\" ≈ \"computador\"", result.matchedDetail)
+    }
+
+    @Test
+    fun findMatch_respectsPriorityWhenMultipleMisspelledKeywordsPresent() {
+        val rules = DefaultRulesProvider.defaultRules()
+
+        val result = engine.findMatch(
+            incomingMessage = "cual es el presio y ubicasion",
+            senderName = "Laura",
+            rules = rules,
+            now = fixedNow
+        )
+
+        assertNotNull(result)
+        assertEquals("Precios / Costos", result!!.rule.name)
+        assertEquals("precio", result.matchedKeyword)
+        assertEquals("\"presio\" ≈ \"precio\"", result.matchedDetail)
+    }
+
+    @Test
+    fun findMatch_shortKeywordDoesNotFalseMatchInsideOtherWord() {
+        val rules = listOf(
+            ReplyRuleEntity(
+                id = 30,
+                name = "PC corto",
+                keywords = "pc, tv, cv, hp",
+                replyTemplate = "Respuesta tecnica",
+                matchType = MatchType.KEYWORDS_ANY,
+                priority = 1,
+                isEnabled = true
+            )
+        )
+
+        val noMatch = engine.findMatch(
+            incomingMessage = "una opcion de comida",
+            senderName = "Pedro",
+            rules = rules,
+            now = fixedNow
+        )
+        assertNull(noMatch)
+
+        val exactTokenMatch = engine.findMatch(
+            incomingMessage = "quiero comprar un pc nuevo",
+            senderName = "Pedro",
+            rules = rules,
+            now = fixedNow
+        )
+        assertNotNull(exactTokenMatch)
+        assertEquals("pc", exactTokenMatch!!.matchedKeyword)
+    }
+
+    @Test
+    fun findMatch_matchesMisspelledUrgentAndPhoneticCallWords() {
+        val rules = DefaultRulesProvider.defaultRules()
+
+        val result = engine.findMatch(
+            incomingMessage = "urgnte me puedes yamar",
+            senderName = "Andres",
+            rules = rules,
+            now = fixedNow
+        )
+
+        assertNotNull(result)
+        assertEquals("Urgencias / Llamadas", result!!.rule.name)
+        assertEquals("urgente", result.matchedKeyword)
+        assertEquals("\"urgnte\" ≈ \"urgente\"", result.matchedDetail)
+    }
+
+    @Test
+    fun findMatch_omitsShortConnectorsInThreeWordPhrasesAndSupportsContainsExactFuzzy() {
+        val rules = listOf(
+            ReplyRuleEntity(
+                id = 40,
+                name = "Hoja de vida",
+                keywords = "hoja de vida",
+                replyTemplate = "Hacemos tu hoja de vida, {nombre}.",
+                matchType = MatchType.CONTAINS,
+                priority = 1,
+                isEnabled = true
+            ),
+            ReplyRuleEntity(
+                id = 41,
+                name = "Confirmacion exacta",
+                keywords = "si confirmo",
+                replyTemplate = "Confirmado!",
+                matchType = MatchType.EXACT,
+                priority = 2,
+                isEnabled = true
+            )
+        )
+
+        val phraseMatch = engine.findMatch(
+            incomingMessage = "necesito hacer mi oja bida hoy",
+            senderName = "Mateo",
+            rules = rules,
+            now = fixedNow
+        )
+        assertNotNull(phraseMatch)
+        assertEquals("Hoja de vida", phraseMatch!!.rule.name)
+        assertEquals("\"oja\" + \"bida\" ≈ \"hoja de vida\"", phraseMatch.matchedDetail)
+
+        val phoneticExactMatch = engine.findMatch(
+            incomingMessage = "siiii konfirmo!!",
+            senderName = "Mateo",
+            rules = rules,
+            now = fixedNow
+        )
+        assertNotNull(phoneticExactMatch)
+        assertEquals("Confirmacion exacta", phoneticExactMatch!!.rule.name)
+    }
 }

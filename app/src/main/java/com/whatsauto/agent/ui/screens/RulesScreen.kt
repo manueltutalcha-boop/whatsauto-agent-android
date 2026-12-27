@@ -1,5 +1,8 @@
 package com.whatsauto.agent.ui.screens
 
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -27,6 +30,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
@@ -38,6 +43,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -49,14 +55,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.whatsauto.agent.data.backup.RulesJsonBackup
 import com.whatsauto.agent.data.local.MatchType
 import com.whatsauto.agent.data.local.ReplyRuleEntity
 import com.whatsauto.agent.ui.components.PanelCard
@@ -72,6 +81,9 @@ import com.whatsauto.agent.ui.theme.SurfaceDark
 import com.whatsauto.agent.ui.theme.SurfaceElevated
 import com.whatsauto.agent.ui.theme.TextPrimary
 import com.whatsauto.agent.ui.theme.TextSecondary
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -79,11 +91,74 @@ fun RulesScreen(
     rules: List<ReplyRuleEntity>,
     onToggleRule: (Long, Boolean) -> Unit,
     onSaveRule: (ReplyRuleEntity) -> Unit,
-    onDeleteRule: (ReplyRuleEntity) -> Unit
+    onDeleteRule: (ReplyRuleEntity) -> Unit,
+    onImportRules: (List<ReplyRuleEntity>, Boolean) -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
     var editingRule by remember { mutableStateOf<ReplyRuleEntity?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var deletingRule by remember { mutableStateOf<ReplyRuleEntity?>(null) }
+    var pendingImportRules by remember { mutableStateOf<List<ReplyRuleEntity>?>(null) }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val snapshot = rules.toList()
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val json = RulesJsonBackup.toJson(snapshot)
+                    val stream = context.contentResolver.openOutputStream(uri)
+                        ?: error("No se pudo abrir el archivo destino.")
+                    stream.bufferedWriter(Charsets.UTF_8).use { writer ->
+                        writer.write(json)
+                    }
+                    snapshot.size
+                }
+            }
+            result.onSuccess { count ->
+                Toast.makeText(
+                    context,
+                    "Se exportaron $count reglas en JSON.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }.onFailure { err ->
+                Toast.makeText(
+                    context,
+                    "Error al exportar: ${err.message ?: "desconocido"}",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val parseResult = withContext(Dispatchers.IO) {
+                runCatching {
+                    val stream = context.contentResolver.openInputStream(uri)
+                        ?: error("No se pudo leer el archivo seleccionado.")
+                    val text = stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    RulesJsonBackup.fromJson(text).getOrThrow()
+                }
+            }
+            parseResult.onSuccess { parsed ->
+                pendingImportRules = parsed
+            }.onFailure { err ->
+                Toast.makeText(
+                    context,
+                    "Archivo JSON invalido: ${err.message ?: "no se pudo leer"}",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
 
     Scaffold(
         containerColor = Color.Transparent,
@@ -114,15 +189,69 @@ fun RulesScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "Reglas de Respuesta",
-                        style = MaterialTheme.typography.headlineSmall
-                    )
-                    Text(
-                        text = "Se evaluan en orden de prioridad (menor numero primero). Toca una regla para editarla.",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Reglas de Respuesta",
+                            style = MaterialTheme.typography.headlineSmall
+                        )
+                        Text(
+                            text = "Se evaluan en orden de prioridad (menor numero primero). Toca una regla para editarla.",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { exportLauncher.launch("mc_autoagent_reglas.json") },
+                            enabled = rules.isNotEmpty(),
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, BorderSubtle),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FileUpload,
+                                contentDescription = "Exportar reglas",
+                                tint = AccentEmerald,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Exportar",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextPrimary
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                importLauncher.launch(
+                                    arrayOf("application/json", "text/plain", "*/*")
+                                )
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, BorderSubtle),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FileDownload,
+                                contentDescription = "Importar reglas",
+                                tint = AccentAmber,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Importar",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextPrimary
+                            )
+                        }
+                    }
                 }
             }
 
@@ -135,7 +264,7 @@ fun RulesScreen(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Pulsa el boton + para agregar tu primera regla automatica.",
+                            text = "Pulsa el boton + para agregar tu primera regla automatica o importa un respaldo JSON.",
                             style = MaterialTheme.typography.bodyMedium
                         )
                     }
@@ -202,6 +331,69 @@ fun RulesScreen(
             },
             dismissButton = {
                 TextButton(onClick = { deletingRule = null }) {
+                    Text("Cancelar", color = TextSecondary)
+                }
+            }
+        )
+    }
+
+    pendingImportRules?.let { imported ->
+        AlertDialog(
+            onDismissRequest = { pendingImportRules = null },
+            containerColor = SurfaceDark,
+            title = {
+                Text(
+                    text = "Importar ${imported.size} reglas",
+                    color = TextPrimary
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Se encontraron ${imported.size} reglas validas en el archivo JSON. Elige como aplicarlas:",
+                        color = TextSecondary,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Button(
+                        onClick = {
+                            onImportRules(imported, false)
+                            pendingImportRules = null
+                            Toast.makeText(
+                                context,
+                                "Se agregaron ${imported.size} reglas a las actuales.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = AccentEmerald,
+                            contentColor = BackgroundDark
+                        )
+                    ) {
+                        Text("Agregar a las actuales")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            onImportRules(imported, true)
+                            pendingImportRules = null
+                            Toast.makeText(
+                                context,
+                                "Se importaron ${imported.size} reglas (reemplazo total).",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, AccentRed.copy(alpha = 0.7f))
+                    ) {
+                        Text("Reemplazar todas", color = AccentRed)
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { pendingImportRules = null }) {
                     Text("Cancelar", color = TextSecondary)
                 }
             }

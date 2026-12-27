@@ -126,7 +126,8 @@ fun WhatsAutoApp(viewModel: MainViewModel) {
                     rules = rules,
                     onToggleRule = viewModel::toggleRule,
                     onSaveRule = viewModel::saveRule,
-                    onDeleteRule = viewModel::deleteRule
+                    onDeleteRule = viewModel::deleteRule,
+                    onImportRules = viewModel::importRules
                 )
             }
 

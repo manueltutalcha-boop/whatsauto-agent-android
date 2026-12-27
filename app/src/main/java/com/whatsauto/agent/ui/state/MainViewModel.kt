@@ -202,6 +202,12 @@ class MainViewModel(
         viewModelScope.launch { container.agentRepository.toggleRule(ruleId, enabled) }
     }
 
+    fun importRules(importedRules: List<ReplyRuleEntity>, replaceExisting: Boolean) {
+        viewModelScope.launch {
+            container.agentRepository.importRules(importedRules, replaceExisting)
+        }
+    }
+
     fun clearHistory() {
         viewModelScope.launch { container.agentRepository.clearHistory() }
     }

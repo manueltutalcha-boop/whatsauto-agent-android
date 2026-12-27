@@ -70,6 +70,16 @@ class AgentRepository(
         ruleDao.setEnabled(id, enabled)
     }
 
+    suspend fun importRules(rules: List<ReplyRuleEntity>, replaceExisting: Boolean) {
+        val sanitized = rules.map { it.copy(id = 0L) }
+        if (sanitized.isEmpty()) return
+        if (replaceExisting) {
+            ruleDao.replaceAll(sanitized)
+        } else {
+            ruleDao.insertAll(sanitized)
+        }
+    }
+
     suspend fun recordReply(
         packageName: String,
         sender: String,
